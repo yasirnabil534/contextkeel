@@ -39,23 +39,64 @@ GITIGNORE_ENTRIES = (
 GITIGNORE_BLOCK = "\n" + GITIGNORE_MARKER + "\n" + "\n".join(GITIGNORE_ENTRIES) + "\n"
 
 
-def find_repo_root(start: Path | None = None) -> Path:
-    """Walk up for a repo marker, preferring ``.git``.
+@dataclass(frozen=True)
+class RootInfo:
+    """Where the project root is, and how confidently we know it.
 
-    Falls back to ``start`` itself so a bare directory still works — never
-    returns a path above the user's starting point's filesystem root.
+    ``found_by`` matters: "fallback" means nothing identified this directory
+    as a project and we simply used the current one. Commands that write
+    should hesitate there, because the usual cause is standing one level too
+    high -- in a folder that *contains* projects rather than being one.
     """
+
+    path: Path
+    found_by: str  # "git" | "marker" | "fallback"
+
+    @property
+    def is_certain(self) -> bool:
+        return self.found_by != "fallback"
+
+
+def find_root_info(start: Path | None = None) -> RootInfo:
     start = (start or Path.cwd()).resolve()
     if start.is_file():
         start = start.parent
 
     for candidate in (start, *start.parents):
         if (candidate / ".git").exists():
-            return candidate
+            return RootInfo(candidate, "git")
     for candidate in (start, *start.parents):
         if any((candidate / marker).exists() for marker in _ROOT_MARKERS):
-            return candidate
-    return start
+            return RootInfo(candidate, "marker")
+    return RootInfo(start, "fallback")
+
+
+def find_repo_root(start: Path | None = None) -> Path:
+    """Walk up for a repo marker, preferring ``.git``.
+
+    Falls back to ``start`` itself so a bare directory still works. Callers
+    that write should use :func:`find_root_info` and check ``is_certain``.
+    """
+    return find_root_info(start).path
+
+
+def child_repositories(path: Path, limit: int = 25) -> list[str]:
+    """Names of immediate subdirectories that are themselves git repos.
+
+    A directory holding several of these is a workspace folder, not a
+    project. Initialising there would scaffold one shared vault and one index
+    spanning every project inside it.
+    """
+    found: list[str] = []
+    try:
+        for child in sorted(path.iterdir()):
+            if len(found) >= limit:
+                break
+            if child.is_dir() and (child / ".git").exists():
+                found.append(child.name)
+    except OSError:
+        return []
+    return found
 
 
 @dataclass(frozen=True)
@@ -142,6 +183,9 @@ def ensure_gitignored(root: Path) -> bool:
 
 __all__ = [
     "GITIGNORE_ENTRIES",
+    "RootInfo",
+    "child_repositories",
+    "find_root_info",
     "GITIGNORE_MARKER",
     "WORKSPACE_DIRNAME",
     "Layout",

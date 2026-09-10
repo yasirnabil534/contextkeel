@@ -10,12 +10,20 @@ import re
 from pathlib import Path
 
 from contextkeel import console
-from contextkeel.cli.common import open_workspace
+from contextkeel.cli.common import (
+    explain_uninitialised,
+    is_initialised,
+    open_workspace,
+)
 from contextkeel.config import summary
 from contextkeel.graph import report
 
 
 def run(root: Path | None = None, *, json_mode: bool = False) -> int:
+    if not is_initialised(root):
+        console.fail(explain_uninitialised(root))
+        return 1
+
     workspace = open_workspace(root)
 
     index = report.read(workspace.layout.index)

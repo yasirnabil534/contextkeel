@@ -48,9 +48,13 @@ def _configure(
     logger = logging.getLogger("contextkeel")
     logger.setLevel(logging.DEBUG if verbose else logging.INFO)
     try:
+        # Log inside the workspace only when one already exists. Creating it
+        # here would make every read-only command write -- and would silently
+        # claim whatever directory the user happened to be standing in.
         layout = paths.layout(root)
-        layout.logs.mkdir(parents=True, exist_ok=True)
-        handler = logging.FileHandler(layout.logs / "contextkeel.log", encoding="utf-8")
+        log_dir = layout.logs if layout.workspace.is_dir() else paths.cache_dir()
+        log_dir.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(log_dir / "contextkeel.log", encoding="utf-8")
         handler.setFormatter(
             logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
         )

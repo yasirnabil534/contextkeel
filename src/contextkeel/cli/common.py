@@ -41,6 +41,24 @@ def open_workspace(root: Path | None = None, *, resolve: bool = True) -> Workspa
     return Workspace(layout=layout, config=cfg, state=state)
 
 
+def is_initialised(root: Path | None = None) -> bool:
+    """Has `ckeel init` actually run here?"""
+    return paths_mod.layout(root).workspace.is_dir()
+
+
+def explain_uninitialised(root: Path | None = None) -> str:
+    """A message for a directory that is not a contextkeel project."""
+    info = paths_mod.find_root_info(root)
+    children = paths_mod.child_repositories(info.path)
+    if not info.is_certain and children:
+        listed = ", ".join(children[:5])
+        return (
+            f"{info.path.name} holds {len(children)} repositories ({listed}) "
+            "rather than being a project itself. Run this inside one of them."
+        )
+    return f"{info.path.name} is not set up yet. Run `ckeel init` here first."
+
+
 def git_sha(root: Path) -> str:
     from contextkeel import platform as ckplat
 
@@ -48,4 +66,10 @@ def git_sha(root: Path) -> str:
     return result.out.strip() if result.ok else ""
 
 
-__all__ = ["Workspace", "git_sha", "open_workspace"]
+__all__ = [
+    "Workspace",
+    "explain_uninitialised",
+    "git_sha",
+    "is_initialised",
+    "open_workspace",
+]

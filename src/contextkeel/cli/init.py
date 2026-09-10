@@ -32,6 +32,10 @@ def run(
     backend: str = "",
     write_ci: bool = False,
 ) -> int:
+    guard = _refuse_if_workspace_folder(root)
+    if guard is not None:
+        return guard
+
     workspace = open_workspace(root)
     layout = workspace.layout
     layout.ensure()
@@ -101,6 +105,35 @@ def run(
     else:
         console.ok("Ready. Run `ckeel doctor` to finish indexing.")
     return 0
+
+
+def _refuse_if_workspace_folder(root: Path | None) -> int | None:
+    """Stop if this looks like a folder of projects rather than a project.
+
+    Nothing identified it as a project, yet it contains repositories. Setting
+    up here would give several unrelated projects one shared vault and one
+    index spanning all of them -- almost never what was meant, and tedious to
+    unpick afterwards. The usual cause is being one directory too high.
+    """
+    info = paths_mod.find_root_info(root)
+    if info.is_certain:
+        return None
+
+    children = paths_mod.child_repositories(info.path)
+    if not children:
+        return None  # an ordinary empty folder: starting a project here is fine
+
+    listed = ", ".join(children[:5]) + ("…" if len(children) > 5 else "")
+    console.fail(f"{info.path.name} looks like a folder of projects, not a project.")
+    console.say(f"  It contains {len(children)} repositories: {listed}")
+    console.say("  Setting up here would give them all one shared set of notes.")
+    console.say("")
+    console.say("  Run this inside the project you mean, for example:")
+    console.say(f"    cd {children[0]} && ckeel init")
+    console.say(
+        "  Or, if you really do want this folder itself: git init && ckeel init"
+    )
+    return 1
 
 
 def _build_index(workspace: Workspace, backend: str) -> bool:

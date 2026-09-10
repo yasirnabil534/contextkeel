@@ -316,3 +316,67 @@ def test_output_survives_a_cp1252_stream(monkeypatch):
     assert "\u2192" not in written and "\u2713" not in written
     # And it must be genuinely encodable on such a console.
     written.encode("cp1252")
+
+
+# -- several projects on one machine ---------------------------------------
+
+
+def test_each_project_keeps_its_own_state(node_repo: Path, python_repo: Path):
+    """One installed ckeel serves many repos, like git itself does."""
+    from contextkeel.cli import init as init_cmd
+    from contextkeel.graph import report
+
+    init_cmd.run(node_repo, auto=True, no_viewer=True)
+    init_cmd.run(python_repo, auto=True, no_viewer=True)
+
+    a = config_mod.resolve(config_mod.load(node_repo), node_repo)
+    b = config_mod.resolve(config_mod.load(python_repo), python_repo)
+    assert a.project.name != b.project.name
+    assert a.backend.language != b.backend.language
+
+    ia = report.read(paths.layout(node_repo).index)
+    ib = report.read(paths.layout(python_repo).index)
+    assert {n.path for n in ia.nodes}.isdisjoint({n.path for n in ib.nodes})
+
+
+def test_a_folder_of_projects_is_not_itself_a_project(tmp_path: Path):
+    """Being one directory too high must fail loudly, not silently.
+
+    Initialising a folder that merely contains repositories would give several
+    unrelated projects one shared vault and one index spanning all of them.
+    """
+    from contextkeel.cli import init as init_cmd
+
+    workspace = tmp_path / "projects"
+    for name in ("alpha", "beta"):
+        (workspace / name / ".git").mkdir(parents=True)
+
+    assert init_cmd.run(workspace, auto=True, no_viewer=True) == 1
+    assert not (workspace / ".contextkeel").exists()
+    assert not (workspace / "Vault").exists()
+
+
+def test_an_empty_folder_can_still_start_a_project(tmp_path: Path):
+    """The guard must not block the ordinary greenfield case."""
+    from contextkeel.cli import init as init_cmd
+
+    fresh = tmp_path / "brand-new"
+    fresh.mkdir()
+    assert init_cmd.run(fresh, auto=True, no_viewer=True) == 0
+    assert (fresh / "Vault").is_dir()
+
+
+def test_read_only_commands_do_not_create_a_workspace(tmp_path: Path):
+    """`status` documents itself as writing nothing; it must not."""
+    from contextkeel.cli import status as status_cmd
+
+    bare = tmp_path / "not-a-project"
+    bare.mkdir()
+    assert status_cmd.run(bare) == 1
+    assert not (bare / ".contextkeel").exists()
+
+
+def test_subdirectory_resolves_to_the_owning_project(node_repo: Path):
+    nested = node_repo / "src"
+    assert paths.find_root_info(nested).path == node_repo
+    assert paths.find_root_info(nested).found_by == "git"
