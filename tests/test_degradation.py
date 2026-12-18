@@ -305,3 +305,20 @@ def test_an_empty_repository_is_an_empty_index_not_a_failure(tmp_path, monkeypat
     result = backend.build(tmp_path)
     assert result.is_empty
     assert result.backend_name == "graphify"
+
+
+def test_a_cached_fallback_returns_to_the_preferred_backend_once_it_appears(
+    monkeypatch,
+):
+    """A fallback chosen while the indexer was missing must not stick forever."""
+    from contextkeel.graph import graphify_backend as gb
+
+    state = State()
+    monkeypatch.setattr(gb.GraphifyBackend, "is_available", lambda self: False)
+    registry.remember(state, registry.select(state, allow_install=False))
+    assert state.selected_backend == "builtin" and state.backend_degraded
+
+    monkeypatch.setattr(gb.GraphifyBackend, "is_available", lambda self: True)
+    selection = registry.select(state, allow_install=False)
+    assert selection.backend.name == "graphify"
+    assert not selection.degraded

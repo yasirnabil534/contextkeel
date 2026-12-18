@@ -76,7 +76,8 @@ def select(
     """Choose a backend.
 
     Precedence: explicit ``--backend`` flag, then ``context.backend`` pinned in
-    project.yml, then the cached choice, then a fresh probe by priority.
+    project.yml, then the cached choice if it is the preferred backend, then a
+    fresh probe by priority.
     """
     backends = all_backends(
         allow_install=allow_install,
@@ -103,13 +104,24 @@ def select(
             preferred=preferred,
         )
 
-    if not refresh and state.selected_backend in by_name:
+    cached = state.selected_backend in by_name
+    if not refresh and cached and state.selected_backend == preferred:
         backend = by_name[state.selected_backend]
         return Selection(
             backend=backend,
             degraded=state.backend_degraded,
             reason=state.backend_reason or "cached selection",
             preferred=preferred,
+        )
+
+    if not refresh and cached:
+        # A cached fallback is re-probed, because the preferred backend may
+        # have been installed since; but without installing, so a machine that
+        # cannot install it does not retry the install on every command.
+        backends = all_backends(
+            allow_install=False,
+            use_claude_cli=use_claude_cli,
+            index_docs_with_llm=index_docs_with_llm,
         )
 
     skipped: list[tuple[str, str]] = []
