@@ -144,6 +144,9 @@ def run(root: Path | None = None, *, fix: bool = False, json_mode: bool = False)
         )
     )
 
+    # MCP server -------------------------------------------------------------
+    checks.append(_mcp_check(workspace.root, workspace.vault_dir))
+
     # Notes ------------------------------------------------------------------
     if scaffold.is_scaffolded(workspace.vault_dir):
         checks.append(Check("notes", OK, str(workspace.vault_dir.name), ""))
@@ -186,6 +189,30 @@ def run(root: Path | None = None, *, fix: bool = False, json_mode: bool = False)
         console.detail(console_detail)
 
     return 1 if any(c.status == FAIL for c in checks) else 0
+
+
+def _mcp_check(root: Path, vault_dir: Path) -> Check:
+    """Start the server exactly as the editor configs do, and say hello."""
+    from contextkeel import platform as ckplat
+    from contextkeel.mcp import probe
+    from contextkeel.render import mcp as mcp_render
+
+    server = mcp_render.servers_for(root, vault_dir)[0]
+    executable = ckplat.which(server.command)
+    if executable is None:
+        return Check(
+            "mcp/server",
+            FAIL,
+            f"`{server.command}` is not on PATH",
+            "re-run the installer",
+        )
+    result = probe.handshake([str(executable), *server.args], cwd=root)
+    return Check(
+        "mcp/server",
+        OK if result.ok else FAIL,
+        result.detail,
+        "" if result.ok else "re-run the installer, then `ckeel doctor`",
+    )
 
 
 __all__ = ["Check", "run"]
