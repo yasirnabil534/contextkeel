@@ -8,6 +8,38 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Security
+- The installers install only the GitHub tarball of a pinned release tag
+  (`CONTEXTKEEL_TAG`, default `v<version>`; `CONTEXTKEEL_REF` still overrides)
+  and never the unclaimed `contextkeel` name on PyPI. `ckeel upgrade` and the
+  update check use the latest `vX.Y.Z` tag from GitHub the same way.
+- The auto-installed indexer is pinned to `graphifyy[sql]>=0.9.43,<0.10`.
+- Documentation goes to an LLM provider only with
+  `context.index_docs_with_llm: true`; an API key in the environment is no
+  longer enough. `ckeel internals` says which mode was chosen and why.
+- Wider secret deny rules (`.env` variants, keys, certificates, SSH keys,
+  credentials and secrets files) for the Read tool, plus best-effort Bash
+  denies for `cat`/`head`/`tail`/`less`. `.env.example` stays readable.
+
+### Fixed
+- The MCP server works on a default install: `mcp` is a regular dependency,
+  and `ckeel doctor` starts the configured server and completes an MCP
+  handshake.
+- Hooks no longer build the index in-process under a 5-second wall clock.
+  They spawn a detached background worker, locked per repository, that
+  re-runs once for edits made during a build. Index and state writes are
+  atomic.
+- The index also refreshes after shell commands (Claude Code `Bash`, Cursor
+  `afterShellExecution`), and Cursor now refreshes on `stop`.
+- `.claude/settings.json` and the MCP files are merged by entry, so editor
+  additions such as "always allow" no longer freeze contextkeel's hooks and
+  deny rules as a "hand-edit". Unrelated keys like `permissions.ask` survive.
+- The tidy hook only touches notes in the repository's vault, and keeps
+  fenced code and two-space hard line breaks.
+- One runtime failure no longer leaves the backend marked degraded forever,
+  a cached fallback is re-probed, and an empty repository yields an empty
+  index instead of a backend failure.
+
 ## [0.1.0] — 2026-08-16
 
 ### Added
