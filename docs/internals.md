@@ -70,8 +70,15 @@ Writes are atomic and fingerprinted. If you hand-edit a generated file, the
 next render notices, leaves your version alone, and reports it through
 `ckeel doctor`. Move the change into the source if you want it to stick.
 
-`.claude/settings.json` and `.cursor/hooks.json` are *merged* rather than
-replaced, so permissions and hooks you add yourself survive.
+`.claude/settings.json`, `.cursor/hooks.json` and the three MCP server files
+are shared with you and your editor (Claude Code appends to the allow-list on
+"always allow"; `claude mcp add` adds servers). For these, contextkeel owns
+entries, not the file: its hooks (tagged `_owner: contextkeel`), the
+permission rules it generates, and the MCP servers it generates, by name. Each
+render replaces exactly those and keeps every other key and entry, so an
+editor's additions are never mistaken for a hand-edit. Edit one of the owned
+entries and the next render restores it; add your own entry instead. A file
+that is not valid JSON is left alone and reported by `ckeel doctor`.
 
 ## Hooks
 

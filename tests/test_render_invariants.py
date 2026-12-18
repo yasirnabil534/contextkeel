@@ -389,3 +389,80 @@ def test_cursor_refreshes_after_shell_commands_and_on_stop(initialised: Path):
     assert "ckeel _hook sync-on-stop" not in [
         h["command"] for h in hooks["afterFileEdit"]
     ]
+
+
+# -- shared JSON configs: we own our entries, not the file ------------------
+
+
+def _render(root: Path, *, check: bool = False) -> engine.RenderReport:
+    workspace = open_workspace(root)
+    known = {
+        k: v
+        for k, v in workspace.state.rendered_fingerprints.items()
+        if not k.startswith("vault:")
+    }
+    return engine.render(
+        root,
+        workspace.config,
+        workspace.vault_dir,
+        default_hooks(),
+        known,
+        check=check,
+    )
+
+
+def test_editor_added_permissions_are_not_a_hand_edit(initialised: Path):
+    """Claude Code's "always allow" appends to the file; we must keep updating it."""
+    path = initialised / ".claude" / "settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["permissions"]["allow"].append("Bash(npm run lint:*)")
+    settings["permissions"]["defaultMode"] = "acceptEdits"
+    settings["permissions"]["ask"] = ["Bash(git push:*)"]
+    settings["model"] = "opus"
+    # As if written by an older version: one of our hooks is missing.
+    settings["hooks"]["PostToolUse"] = settings["hooks"]["PostToolUse"][:1]
+    path.write_text(json.dumps(settings, indent=4), encoding="utf-8")
+
+    report = _render(initialised)
+
+    assert ".claude/settings.json" not in report.conflicts
+    assert ".claude/settings.json" in report.updated
+    merged = json.loads(path.read_text(encoding="utf-8"))
+    assert "Bash(npm run lint:*)" in merged["permissions"]["allow"]
+    assert merged["permissions"]["defaultMode"] == "acceptEdits"
+    assert merged["permissions"]["ask"] == ["Bash(git push:*)"]
+    assert merged["model"] == "opus"
+    commands = [
+        h["command"] for e in merged["hooks"]["PostToolUse"] for h in e["hooks"]
+    ]
+    assert commands.count("ckeel _hook sync") == 2
+    assert not _render(initialised, check=True).changed, "merge is not stable"
+
+
+def test_user_added_mcp_servers_survive_and_ours_stay_current(initialised: Path):
+    for rel in (".mcp.json", ".cursor/mcp.json", ".continue/mcpServers/mcp.json"):
+        path = initialised / rel
+        config = json.loads(path.read_text(encoding="utf-8"))
+        config["mcpServers"]["mine"] = {"command": "my-server", "args": []}
+        config["mcpServers"]["contextkeel"]["args"] = ["stale"]
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+    report = _render(initialised)
+
+    for rel in (".mcp.json", ".cursor/mcp.json", ".continue/mcpServers/mcp.json"):
+        assert rel not in report.conflicts
+        servers = json.loads((initialised / rel).read_text(encoding="utf-8"))[
+            "mcpServers"
+        ]
+        assert servers["mine"] == {"command": "my-server", "args": []}
+        assert servers["contextkeel"]["args"][0] == "mcp-serve"
+
+
+def test_unparseable_shared_config_is_preserved_and_reported(initialised: Path):
+    path = initialised / ".claude" / "settings.json"
+    path.write_text("{ not json", encoding="utf-8")
+
+    report = _render(initialised)
+
+    assert ".claude/settings.json" in report.conflicts
+    assert path.read_text(encoding="utf-8") == "{ not json"

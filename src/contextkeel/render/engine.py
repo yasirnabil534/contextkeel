@@ -9,6 +9,10 @@ recorded when this tool last wrote it:
 
 That rule is why re-running ``init`` is safe, and why a teammate's local tweak
 is never silently discarded.
+
+Shared JSON configs (settings, hooks, MCP servers) are the exception: editors
+write to them too, so this tool owns entries rather than the file and merges
+its own in on every render. See :mod:`contextkeel.hooks.install`.
 """
 
 from __future__ import annotations
@@ -118,50 +122,50 @@ def render(
 
     for rel, content in sorted(files.items()):
         target = root / rel
+        exists = target.exists()
+        current = target.read_text(encoding="utf-8", errors="replace") if exists else ""
 
-        # Normalise mergeable files even when creating them, so the create and
-        # update paths emit identical bytes. Otherwise the first render writes
-        # unmerged content and the very next one "updates" it, forever.
-        if hook_install.is_mergeable(rel) and not target.exists():
-            content = hook_install.merge(rel, content, "{}")
-
-        digest = fingerprint(content)
-
-        if not target.exists():
-            report.created.append(rel)
-            report.fingerprints[rel] = digest
-            if not check:
-                write_text_atomic(target, content)
-            continue
-
-        current = target.read_text(encoding="utf-8", errors="replace")
-
-        # Shared files: this tool owns some entries, the developer owns others.
-        # Merge rather than replace, so their permissions and hooks survive.
         if hook_install.is_mergeable(rel):
-            content = hook_install.merge(rel, content, current)
-            digest = fingerprint(content)
-
-        current_digest = fingerprint(current)
-
-        if current_digest == digest:
-            report.unchanged.append(rel)
-            report.fingerprints[rel] = digest
+            # Shared with the developer and their editor: we own entries, not
+            # the file, so there is no hand-edit to detect -- only a file we
+            # cannot parse, which is left alone and reported.
+            merged = hook_install.merge(rel, content, current if exists else "{}")
+            if merged is None:
+                report.conflicts.append(rel)
+                if rel in known:
+                    report.fingerprints[rel] = known[rel]
+                continue
+            _apply(report, rel, target, merged, current, exists, check)
             continue
 
         previous = known.get(rel)
-        if previous is None or current_digest == previous:
-            # Either we have never tracked it, or it is untouched since we
-            # wrote it. Safe to refresh.
-            report.updated.append(rel)
-            report.fingerprints[rel] = digest
-            if not check:
-                write_text_atomic(target, content)
-        else:
+        hand_edited = previous is not None and fingerprint(current) != previous
+        if exists and current != content and hand_edited:
+            # A human edited a file only we are meant to write.
             report.conflicts.append(rel)
             report.fingerprints[rel] = previous
+            continue
+        _apply(report, rel, target, content, current, exists, check)
 
     return report
+
+
+def _apply(
+    report: RenderReport,
+    rel: str,
+    target: Path,
+    content: str,
+    current: str,
+    exists: bool,
+    check: bool,
+) -> None:
+    report.fingerprints[rel] = fingerprint(content)
+    if exists and current == content:
+        report.unchanged.append(rel)
+        return
+    (report.updated if exists else report.created).append(rel)
+    if not check:
+        write_text_atomic(target, content)
 
 
 def _agents_md(cfg: Config, vault_dir: Path) -> str:
