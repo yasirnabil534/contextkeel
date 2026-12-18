@@ -10,8 +10,10 @@ product promise. A hook that silently does nothing is a missed optimisation.
 Those are not close, so every exception is caught, logged to file, and
 swallowed.
 
-Work is also debounced: a burst of twenty writes must trigger one index
-update, not twenty.
+Nothing slow runs here. Index refreshes are handed to a detached background
+worker (see :mod:`contextkeel.hooks.syncjob`), which is debounced and locked
+per repository, so the hook returns at once and a build is never cut off
+mid-write.
 """
 
 from __future__ import annotations
@@ -20,13 +22,9 @@ import json
 import logging
 import re
 import sys
-import threading
 from pathlib import Path
 
 log = logging.getLogger("contextkeel")
-
-WALL_CLOCK_TIMEOUT = 5.0
-DEBOUNCE_SECONDS = 45.0
 
 _ENVELOPE = "{}"
 
@@ -122,36 +120,11 @@ def tidy_markdown(payload: dict) -> None:
 
 
 def sync_index(payload: dict, *, force: bool = False) -> None:
-    """Refresh the index, debounced against recent runs."""
-    from contextkeel import paths
-    from contextkeel import state as state_mod
-    from contextkeel.config import load as load_config
-    from contextkeel.config import resolve
-    from contextkeel.graph import registry, report
+    """Hand the refresh to a background worker; never build in the hook."""
+    from contextkeel.hooks import syncjob
 
-    path = _file_path_from(payload)
-    layout = paths.layout(path.parent if path else None)
-    layout.ensure()
-
-    current = state_mod.load(layout.state_file)
-    if not force and current.seconds_since_hook() < DEBOUNCE_SECONDS:
-        log.debug("hook debounced (%.1fs since last run)", current.seconds_since_hook())
-        return
-
-    cfg = resolve(load_config(layout.root), layout.root)
-    selection = registry.select(
-        current,
-        pinned=cfg.context.backend,
-        allow_install=False,
-        use_claude_cli=cfg.context.use_claude_cli,
-    )
-    result = registry.build_index(selection, layout.root, incremental=True)
-    report.write(result, layout.index)
-
-    registry.remember(current, selection)
-    current.touch_hook()
-    current.touch_sync()
-    state_mod.save(current, layout.state_file)
+    outcome = syncjob.request(_project_root(payload), force=force)
+    log.debug("sync hook: %s", outcome)
 
 
 HANDLERS = {
@@ -179,28 +152,9 @@ def run(name: str) -> int:
         if handler is None:
             log.debug("unknown hook %r", name)
         else:
-            # Hard wall clock: exceeding it abandons the work, not the edit.
-            done = threading.Event()
-            error: list[BaseException] = []
-
-            def _target() -> None:
-                try:
-                    handler(payload)
-                except BaseException as exc:  # noqa: BLE001 - fail open
-                    error.append(exc)
-                finally:
-                    done.set()
-
-            worker = threading.Thread(target=_target, daemon=True)
-            worker.start()
-            if not done.wait(WALL_CLOCK_TIMEOUT):
-                log.warning(
-                    "hook %s exceeded %.1fs; abandoning", name, WALL_CLOCK_TIMEOUT
-                )
-            elif error:
-                log.warning("hook %s failed: %s", name, error[0], exc_info=error[0])
+            handler(payload)
     except BaseException as exc:  # noqa: BLE001 - nothing may escape
-        log.warning("hook %s crashed: %s", name, exc, exc_info=exc)
+        log.warning("hook %s failed: %s", name, exc, exc_info=exc)
 
     # stdout carries the protocol envelope and nothing else.
     sys.stdout.write(_ENVELOPE)
@@ -208,4 +162,4 @@ def run(name: str) -> int:
     return 0
 
 
-__all__ = ["DEBOUNCE_SECONDS", "HANDLERS", "WALL_CLOCK_TIMEOUT", "run"]
+__all__ = ["HANDLERS", "run", "tidy_text"]

@@ -80,8 +80,21 @@ identically on all three platforms and survives the repository being moved.
 
 The runner always exits 0 and always writes `{}` to stdout, whatever happens.
 A hook that breaks an edit loop is a catastrophic failure; a hook that silently
-does nothing is a missed optimisation. Work is debounced, so a burst of writes
-triggers one index update.
+does nothing is a missed optimisation.
+
+The sync hooks never build the index themselves. They spawn a detached
+`ckeel _sync-worker` and return at once, so a long build is never cut off
+mid-write by the hook's deadline. Three files in `.contextkeel/` coordinate
+the workers:
+
+| File | Role |
+|---|---|
+| `sync.lock` | Held by the one process writing the index and state. Created exclusively; treated as stale after about 35 minutes. `ckeel sync` takes it too. |
+| `sync.dirty` | Set by a request that arrives while the lock is held. The running worker re-runs once more when it finds it, up to three passes. |
+| `sync.requested` | Touched when a worker is spawned. Requests within 45 seconds of it are debounced; the Stop hook bypasses the debounce. |
+
+The index and state files are written to a temp file and renamed into place,
+so a reader never sees a half-written file.
 
 ## Paths
 

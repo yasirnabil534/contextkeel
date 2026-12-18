@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from contextkeel.config import Config
+from contextkeel.fsio import write_text_atomic
 from contextkeel.hooks import install as hook_install
 from contextkeel.render.model import HookDef, load_content
 from contextkeel.render.targets import claude as claude_target
@@ -130,7 +131,7 @@ def render(
             report.created.append(rel)
             report.fingerprints[rel] = digest
             if not check:
-                _write(target, content)
+                write_text_atomic(target, content)
             continue
 
         current = target.read_text(encoding="utf-8", errors="replace")
@@ -155,20 +156,12 @@ def render(
             report.updated.append(rel)
             report.fingerprints[rel] = digest
             if not check:
-                _write(target, content)
+                write_text_atomic(target, content)
         else:
             report.conflicts.append(rel)
             report.fingerprints[rel] = previous
 
     return report
-
-
-def _write(path: Path, content: str) -> None:
-    """Atomic: temp file beside the target, then replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".ckeel-tmp")
-    tmp.write_text(content, encoding="utf-8")
-    tmp.replace(path)
 
 
 def _agents_md(cfg: Config, vault_dir: Path) -> str:

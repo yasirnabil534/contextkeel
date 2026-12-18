@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from contextkeel.errors import StateError
+from contextkeel.fsio import write_text_atomic
 
 log = logging.getLogger("contextkeel")
 
@@ -32,7 +33,6 @@ class State:
     backend_probed_version: str = ""
     last_sync: str = ""
     last_sync_sha: str = ""
-    last_hook_run: str = ""
     viewer_installed: str = "not-attempted"  # yes | no | not-attempted
     rendered_fingerprints: dict[str, str] = field(default_factory=dict)
     notes: dict[str, str] = field(default_factory=dict)
@@ -40,18 +40,6 @@ class State:
     def touch_sync(self, sha: str = "") -> None:
         self.last_sync = datetime.now(UTC).isoformat(timespec="seconds")
         self.last_sync_sha = sha
-
-    def touch_hook(self) -> None:
-        self.last_hook_run = datetime.now(UTC).isoformat(timespec="seconds")
-
-    def seconds_since_hook(self) -> float:
-        if not self.last_hook_run:
-            return float("inf")
-        try:
-            then = datetime.fromisoformat(self.last_hook_run)
-        except ValueError:
-            return float("inf")
-        return (datetime.now(UTC) - then).total_seconds()
 
 
 def load(path: Path) -> State:
@@ -77,13 +65,8 @@ def load(path: Path) -> State:
 
 def save(state: State, path: Path) -> None:
     """Atomic write: temp file in the same directory, then replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
     state.schema_version = SCHEMA_VERSION
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(
-        json.dumps(asdict(state), indent=2, sort_keys=True), encoding="utf-8"
-    )
-    tmp.replace(path)
+    write_text_atomic(path, json.dumps(asdict(state), indent=2, sort_keys=True))
 
 
 def _backup(path: Path) -> None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from contextkeel.fsio import write_text_atomic
 from contextkeel.graph.base import IndexResult, NodeKind
 
 TOP_NODES = 15
@@ -28,14 +29,11 @@ HEADER = """# Code index
 
 def write(result: IndexResult, index_dir: Path) -> tuple[Path, Path]:
     """Write ``REPORT.md`` and ``index.json``. Returns both paths."""
-    index_dir.mkdir(parents=True, exist_ok=True)
     report_path = index_dir / "REPORT.md"
     json_path = index_dir / "index.json"
 
-    report_path.write_text(render_markdown(result), encoding="utf-8")
-    json_path.write_text(
-        json.dumps(result.to_dict(), indent=2, sort_keys=True), encoding="utf-8"
-    )
+    write_text_atomic(json_path, json.dumps(result.to_dict(), indent=2, sort_keys=True))
+    write_text_atomic(report_path, render_markdown(result))
     return report_path, json_path
 
 
