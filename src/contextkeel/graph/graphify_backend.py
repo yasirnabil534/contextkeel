@@ -38,6 +38,8 @@ CLI = "graphify"
 #: sql extra adds the tree-sitter grammar that indexes .sql files.
 PACKAGE = "graphifyy[sql]>=0.9.43,<0.10"
 BUILD_TIMEOUT = 900
+#: What the indexer prints, exiting 1, when it found nothing to index.
+EMPTY_GRAPH = "graph is empty"
 PROBE_TIMEOUT = 30
 
 #: Keys that unlock semantic extraction of documentation files. They are a
@@ -199,6 +201,9 @@ class GraphifyBackend:
             cmd += ["--backend", "claude-cli"]
 
         result = ckplat.run(cmd, timeout=BUILD_TIMEOUT, cwd=root)
+        if not result.ok and EMPTY_GRAPH in result.output:
+            # A repository with no code yet is a valid, empty index.
+            return self._empty()
         if not result.ok:
             raise BackendUnavailable(
                 f"{CLI} {self.version} failed ({result.code}): "
@@ -228,6 +233,13 @@ class GraphifyBackend:
         result = ckplat.run(cmd, timeout=BUILD_TIMEOUT, cwd=root)
         if not result.ok:
             log.debug("viewer generation skipped: %s", result.output[:300])
+
+    def _empty(self) -> IndexResult:
+        return IndexResult(
+            backend_name=self.name,
+            generated_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            stats={"source": CLI, "version": self.version, "mode": str(self.mode)},
+        )
 
     # -- parsing ------------------------------------------------------------
 

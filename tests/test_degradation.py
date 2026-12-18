@@ -220,3 +220,54 @@ def test_runtime_failure_is_not_cached_as_the_selection(node_repo, monkeypatch):
 
     assert selection.degraded is True
     assert state.selected_backend == "graphify", "the failure was cached"
+
+
+def test_a_successful_run_clears_an_earlier_runtime_degradation(node_repo, monkeypatch):
+    """Failure then success must end healthy, not degraded forever."""
+    from contextkeel.graph import graphify_backend as gb
+    from contextkeel.graph.base import IndexResult, Node
+
+    monkeypatch.setattr(gb.GraphifyBackend, "is_available", lambda self: True)
+
+    def explode(self, root):
+        raise BackendUnavailable("transient", backend="graphify")
+
+    monkeypatch.setattr(gb.GraphifyBackend, "update", explode)
+    state = State()
+    first = registry.select(state, allow_install=False)
+    registry.build_index(first, node_repo)
+    registry.remember(state, first)
+    assert state.backend_degraded is True
+
+    monkeypatch.setattr(
+        gb.GraphifyBackend,
+        "update",
+        lambda self, root: IndexResult(nodes=[Node(id="a")], backend_name="graphify"),
+    )
+    second = registry.select(state, allow_install=False)
+    registry.build_index(second, node_repo)
+    registry.remember(state, second)
+
+    assert state.backend_degraded is False
+    assert "runtime failure" not in state.backend_reason
+
+
+def test_an_empty_repository_is_an_empty_index_not_a_failure(tmp_path, monkeypatch):
+    from contextkeel.graph import graphify_backend as gb
+
+    monkeypatch.setattr(ckplat, "which", lambda name: Path("/fake/graphify"))
+    backend = gb.GraphifyBackend(allow_install=False)
+    backend._version, backend._flags = "graphify 0.9.43", {"--code-only", "--update"}
+
+    def run(cmd, **kwargs):
+        return ckplat.RunResult(
+            code=1,
+            out="",
+            err="[graphify extract] graph is empty — extraction produced no nodes.",
+            cmd=cmd,
+        )
+
+    monkeypatch.setattr(ckplat, "run", run)
+    result = backend.build(tmp_path)
+    assert result.is_empty
+    assert result.backend_name == "graphify"

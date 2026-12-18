@@ -45,6 +45,9 @@ class Selection:
     #: one bad run would otherwise downgrade the user permanently and
     #: silently, with no path back.
     probed_name: str = ""
+    #: The highest-priority backend. A successful run on it means the
+    #: workspace is healthy, whatever an earlier run recorded.
+    preferred: str = ""
 
     def __post_init__(self) -> None:
         if self.skipped is None:
@@ -85,6 +88,7 @@ def select(
             backend=backend,
             degraded=backend.name != preferred,
             reason=f"selected explicitly ({'flag' if override else 'project.yml'})",
+            preferred=preferred,
         )
 
     if not refresh and state.selected_backend in by_name:
@@ -93,6 +97,7 @@ def select(
             backend=backend,
             degraded=state.backend_degraded,
             reason=state.backend_reason or "cached selection",
+            preferred=preferred,
         )
 
     skipped: list[tuple[str, str]] = []
@@ -110,7 +115,11 @@ def select(
                 else "available"
             )
             return Selection(
-                backend=backend, degraded=degraded, reason=reason, skipped=skipped
+                backend=backend,
+                degraded=degraded,
+                reason=reason,
+                skipped=skipped,
+                preferred=preferred,
             )
         skipped.append((backend.name, "not available on this machine"))
 
@@ -121,6 +130,7 @@ def select(
         degraded=True,
         reason="no backend probed successfully",
         skipped=skipped,
+        preferred=preferred,
     )
 
 
@@ -146,7 +156,7 @@ def build_index(
     """
     backend = selection.backend
     try:
-        return backend.update(root) if incremental else backend.build(root)
+        result = backend.update(root) if incremental else backend.build(root)
     except BackendUnavailable as exc:
         if isinstance(backend, FallbackBackend):
             raise
@@ -157,6 +167,11 @@ def build_index(
         # backend rather than inheriting today's failure forever.
         selection.backend = FallbackBackend()
         return selection.backend.build(root)
+
+    if backend.name == selection.preferred and selection.degraded:
+        selection.degraded = False
+        selection.reason = "available"
+    return result
 
 
 __all__ = ["Selection", "all_backends", "build_index", "remember", "select"]
