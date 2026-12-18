@@ -97,3 +97,75 @@ def test_project_urls_point_at_the_real_repository():
     assert urls and all(
         u.startswith("https://github.com/yasirnabil534/contextkeel") for u in urls
     ), urls
+
+
+# -- self-update ----------------------------------------------------------
+
+
+def _tarball(tag: str) -> str:
+    return (
+        f"https://github.com/yasirnabil534/contextkeel/archive/refs/tags/{tag}.tar.gz"
+    )
+
+
+@posix_only
+def test_upgrade_reinstalls_from_the_latest_release_tag(tmp_path: Path, monkeypatch):
+    from contextkeel.bootstrap import selfupdate
+
+    record = tmp_path / "uv-calls.txt"
+    _stub_uv(tmp_path / "stubs", record)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", f"{tmp_path / 'stubs'}:/usr/bin:/bin")
+    monkeypatch.delenv("CONTEXTKEEL_REF", raising=False)
+    monkeypatch.setattr(selfupdate, "_fetch_json", lambda url: [{"name": "v9.9.9"}])
+
+    result = selfupdate.upgrade()
+
+    assert result.ok, result.detail
+    calls = record.read_text(encoding="utf-8").splitlines()
+    assert [c for c in calls if c.startswith("tool install")], calls
+    assert all(c.split()[-1] == _tarball("v9.9.9") for c in calls), calls
+    assert not any("upgrade" in c for c in calls), calls
+
+
+@posix_only
+def test_upgrade_honours_an_explicit_ref(tmp_path: Path, monkeypatch):
+    from contextkeel.bootstrap import selfupdate
+
+    record = tmp_path / "uv-calls.txt"
+    _stub_uv(tmp_path / "stubs", record)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", f"{tmp_path / 'stubs'}:/usr/bin:/bin")
+    monkeypatch.setenv("CONTEXTKEEL_REF", "/some/checkout")
+
+    assert selfupdate.upgrade().ok
+    calls = record.read_text(encoding="utf-8").splitlines()
+    assert calls and calls[0].split()[-1] == "/some/checkout"
+
+
+def test_upgrade_fails_clearly_when_no_release_can_be_found(monkeypatch):
+    from contextkeel.bootstrap import selfupdate
+
+    monkeypatch.delenv("CONTEXTKEEL_REF", raising=False)
+
+    def offline(url):
+        raise OSError("offline")
+
+    monkeypatch.setattr(selfupdate, "_fetch_json", offline)
+    result = selfupdate.upgrade()
+    assert not result.ok
+    assert "CONTEXTKEEL_REF" in result.detail
+
+
+def test_update_check_asks_github_not_pypi(tmp_path: Path, monkeypatch):
+    from contextkeel.bootstrap import selfupdate
+
+    asked: list[str] = []
+
+    def fetch(url):
+        asked.append(url)
+        return [{"name": "v0.0.1"}, {"name": "v99.0.0"}, {"name": "nightly"}]
+
+    monkeypatch.setattr(selfupdate, "_fetch_json", fetch)
+    assert selfupdate.check_for_update(tmp_path / "cache.json") == "99.0.0"
+    assert asked and all("api.github.com" in u for u in asked)

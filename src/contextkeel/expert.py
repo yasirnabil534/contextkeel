@@ -143,6 +143,7 @@ def collect(root: Path, cfg, state) -> dict:
 
 
 def _commands() -> dict[str, str]:
+    from contextkeel.bootstrap import selfupdate
     from contextkeel.graph import graphify_backend as gb
 
     return {
@@ -151,7 +152,8 @@ def _commands() -> dict[str, str]:
         "index (via Claude CLI)": f"{gb.CLI} . --backend claude-cli",
         "index (install)": f"uv tool install {gb.PACKAGE}",
         "index (builtin fallback)": "in-process tree-sitter parse; no subprocess",
-        "self-upgrade": "uv tool upgrade contextkeel",
+        "self-upgrade": "uv tool install --force --python "
+        f"{selfupdate.PYTHON_MIN} {selfupdate.tarball_for('<latest vX.Y.Z tag>')}",
         "notes viewer": "brew install --cask obsidian | winget install Obsidian.Obsidian "
         "| flatpak install flathub md.obsidian.Obsidian",
     }
