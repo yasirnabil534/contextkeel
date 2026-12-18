@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from contextkeel.hooks.payloads import SHELL_MATCHER
 from contextkeel.render import mcp as mcp_render
 from contextkeel.render.model import CAPABILITIES, ContentBundle, HookDef
 
@@ -52,27 +53,32 @@ def render(
         )
 
     if CAPS.supports_hooks:
+        grouped: dict[str, list[dict]] = {}
+        for hook in hooks:
+            event = _cursor_event(hook)
+            if event:
+                grouped.setdefault(event, []).append(
+                    {"command": " ".join(hook.command), "_owner": hook.owner}
+                )
         files[".cursor/hooks.json"] = (
-            json.dumps(
-                {
-                    "version": 1,
-                    "hooks": {
-                        "afterFileEdit": [
-                            {"command": " ".join(h.command), "_owner": h.owner}
-                            for h in hooks
-                            if h.event in {"PostToolUse", "afterFileEdit"}
-                        ]
-                    },
-                },
-                indent=2,
-            )
-            + "\n"
+            json.dumps({"version": 1, "hooks": grouped}, indent=2) + "\n"
         )
 
     files[".cursor/mcp.json"] = (
         json.dumps(mcp_render.build(root, vault_dir), indent=2) + "\n"
     )
     return files
+
+
+def _cursor_event(hook: HookDef) -> str | None:
+    """Map a canonical hook onto Cursor's event names."""
+    if hook.event == "Stop":
+        return "stop"
+    if hook.event == "PostToolUse":
+        return (
+            "afterShellExecution" if hook.matcher == SHELL_MATCHER else "afterFileEdit"
+        )
+    return None
 
 
 __all__ = ["CAPS", "render"]

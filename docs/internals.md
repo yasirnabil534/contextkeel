@@ -82,6 +82,13 @@ The runner always exits 0 and always writes `{}` to stdout, whatever happens.
 A hook that breaks an edit loop is a catastrophic failure; a hook that silently
 does nothing is a missed optimisation.
 
+The sync hook fires after file edits and after shell commands, because
+`sed`, `git merge` and code generators change files too. Claude Code runs it on
+`PostToolUse` for `Write|Edit|MultiEdit` and for `Bash`; Cursor on
+`afterFileEdit` and `afterShellExecution`, plus `stop` for the end-of-session
+refresh. Continue has no hook system, so there the index refreshes on
+`ckeel sync` and through the MCP `sync_context` tool.
+
 The sync hooks never build the index themselves. They spawn a detached
 `ckeel _sync-worker` and return at once, so a long build is never cut off
 mid-write by the hook's deadline. Three files in `.contextkeel/` coordinate

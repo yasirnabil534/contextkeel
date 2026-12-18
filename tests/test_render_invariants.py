@@ -355,3 +355,37 @@ def test_authored_content_IS_committed(initialised: Path):
         "notes must travel with the repo"
     )
     assert "AGENTS.md" in tracked, "shared conventions are human-readable and portable"
+
+
+# -- shell edits refresh the index too -------------------------------------
+
+
+def test_shell_commands_trigger_the_sync_hook_in_claude(initialised: Path):
+    settings = json.loads(
+        (initialised / ".claude" / "settings.json").read_text(encoding="utf-8")
+    )
+    bash_sync = [
+        entry
+        for entry in settings["hooks"]["PostToolUse"]
+        if re.fullmatch(entry["matcher"], "Bash")
+        and any(h["command"] == "ckeel _hook sync" for h in entry["hooks"])
+    ]
+    assert bash_sync, settings["hooks"]["PostToolUse"]
+    tidy_on_bash = [
+        entry
+        for entry in settings["hooks"]["PostToolUse"]
+        if re.fullmatch(entry["matcher"], "Bash")
+        and any("tidy" in h["command"] for h in entry["hooks"])
+    ]
+    assert not tidy_on_bash
+
+
+def test_cursor_refreshes_after_shell_commands_and_on_stop(initialised: Path):
+    hooks = json.loads(
+        (initialised / ".cursor" / "hooks.json").read_text(encoding="utf-8")
+    )["hooks"]
+    assert [h["command"] for h in hooks["afterShellExecution"]] == ["ckeel _hook sync"]
+    assert [h["command"] for h in hooks["stop"]] == ["ckeel _hook sync-on-stop"]
+    assert "ckeel _hook sync-on-stop" not in [
+        h["command"] for h in hooks["afterFileEdit"]
+    ]
