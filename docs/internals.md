@@ -31,9 +31,14 @@ a cheaper mode rather than disqualifying the backend:
 
 | Mode | Selected when | Command |
 |---|---|---|
-| `full` | any key in `API_KEY_VARS` is set | `graphify .` |
+| `full` | `context.index_docs_with_llm: true` **and** a key in `API_KEY_VARS` is set | `graphify .` |
 | `claude-cli` | `context.use_claude_cli: true` **and** the `claude` binary exists | `graphify . --backend claude-cli` |
 | `code-only` | otherwise (the default) | `graphify . --code-only` |
+
+`full` sends documentation to the provider of the exported key, so it needs the
+project to opt in; a key that is merely present in the environment selects
+`code-only`. `ckeel internals` prints which mode was chosen and the settings
+and environment variable (by name, never value) that chose it.
 
 `claude-cli` drives the Claude Code binary, which authenticates by
 subscription rather than an API key. It is opt-in because every index build
@@ -70,8 +75,32 @@ Writes are atomic and fingerprinted. If you hand-edit a generated file, the
 next render notices, leaves your version alone, and reports it through
 `ckeel doctor`. Move the change into the source if you want it to stick.
 
-`.claude/settings.json` and `.cursor/hooks.json` are *merged* rather than
-replaced, so permissions and hooks you add yourself survive.
+`.claude/settings.json`, `.cursor/hooks.json` and the three MCP server files
+are shared with you and your editor (Claude Code appends to the allow-list on
+"always allow"; `claude mcp add` adds servers). For these, contextkeel owns
+entries, not the file: its hooks (tagged `_owner: contextkeel`), the
+permission rules it generates, and the MCP servers it generates, by name. Each
+render replaces exactly those and keeps every other key and entry, so an
+editor's additions are never mistaken for a hand-edit. Edit one of the owned
+entries and the next render restores it; add your own entry instead. A file
+that is not valid JSON is left alone and reported by `ckeel doctor`.
+
+## Secrets
+
+`.claude/settings.json` denies the agent's `Read` tool on files that commonly
+hold secrets: `.env` and its usual variants (`.env.local`, `.env.*.local`,
+`.env.development`, `.env.dev`, `.env.production`, `.env.prod`,
+`.env.staging`, `.env.test`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.secret`,
+`id_rsa*`, `id_ecdsa*`, `id_ed25519*`, `credentials*.json` and `secrets*`.
+The `.env` variants are listed one by one so that `.env.example` stays
+readable.
+
+It also denies `cat`, `head`, `tail` and `less` on the same names through
+`Bash(...)` rules. **These shell denies are best-effort.** They match the
+command text, so the same file read any other way (`sed -n p .env`, a script,
+a pipe) is not blocked. Treat them as a guard against accidents, not as access
+control: keep real secrets out of the working tree. Cursor and Continue have no
+equivalent permission model, so they get neither.
 
 ## Hooks
 
@@ -80,8 +109,28 @@ identically on all three platforms and survives the repository being moved.
 
 The runner always exits 0 and always writes `{}` to stdout, whatever happens.
 A hook that breaks an edit loop is a catastrophic failure; a hook that silently
-does nothing is a missed optimisation. Work is debounced, so a burst of writes
-triggers one index update.
+does nothing is a missed optimisation.
+
+The sync hook fires after file edits and after shell commands, because
+`sed`, `git merge` and code generators change files too. Claude Code runs it on
+`PostToolUse` for `Write|Edit|MultiEdit` and for `Bash`; Cursor on
+`afterFileEdit` and `afterShellExecution`, plus `stop` for the end-of-session
+refresh. Continue has no hook system, so there the index refreshes on
+`ckeel sync` and through the MCP `sync_context` tool.
+
+The sync hooks never build the index themselves. They spawn a detached
+`ckeel _sync-worker` and return at once, so a long build is never cut off
+mid-write by the hook's deadline. Three files in `.contextkeel/` coordinate
+the workers:
+
+| File | Role |
+|---|---|
+| `sync.lock` | Held by the one process writing the index and state. Created exclusively; treated as stale after about 35 minutes. `ckeel sync` takes it too. |
+| `sync.dirty` | Set by a request that arrives while the lock is held. The running worker re-runs once more when it finds it, up to three passes. |
+| `sync.requested` | Touched when a worker is spawned. Requests within 45 seconds of it are debounced; the Stop hook bypasses the debounce. |
+
+The index and state files are written to a temp file and renamed into place,
+so a reader never sees a half-written file.
 
 ## Paths
 

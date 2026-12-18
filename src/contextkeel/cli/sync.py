@@ -8,14 +8,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from contextkeel import console
+from contextkeel import console, paths
 from contextkeel.cli.common import git_sha, open_workspace
 from contextkeel.errors import BackendUnavailable
 from contextkeel.graph import registry, report
+from contextkeel.hooks import syncjob
 from contextkeel.hooks.payloads import default_hooks
 from contextkeel.render import engine
 from contextkeel.vault import notes as notes_mod
 from contextkeel.vault import scaffold
+
+#: How long a manual sync waits for a background refresh to finish.
+LOCK_WAIT_SECONDS = 600.0
 
 
 def run(
@@ -25,8 +29,23 @@ def run(
     full: bool = False,
     backend: str = "",
 ) -> int:
+    if check:
+        return _run(root, check=True, full=full, backend=backend)
+    layout = paths.layout(root)
+    # State is loaded inside the lock, so a background refresh that finishes
+    # while this waits is read rather than overwritten.
+    with syncjob.held(layout, wait=LOCK_WAIT_SECONDS) as acquired:
+        if not acquired:
+            syncjob.mark_dirty(layout)
+            console.warn("Another refresh is still running; it will pick this up.")
+            return 0
+        return _run(root, check=False, full=full, backend=backend)
+
+
+def _run(root: Path | None, *, check: bool, full: bool, backend: str) -> int:
     workspace = open_workspace(root)
-    workspace.layout.ensure()
+    if not check:
+        workspace.layout.ensure()
     stale: list[str] = []
 
     # 1. Index ---------------------------------------------------------------
@@ -37,6 +56,7 @@ def run(
             pinned=workspace.config.context.backend,
             refresh=bool(backend),
             use_claude_cli=workspace.config.context.use_claude_cli,
+            index_docs_with_llm=workspace.config.context.index_docs_with_llm,
         )
         if check:
             existing = report.read(workspace.layout.index)

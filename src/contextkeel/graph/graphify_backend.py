@@ -33,12 +33,18 @@ from contextkeel.graph.base import (
 log = logging.getLogger("contextkeel")
 
 CLI = "graphify"
-PACKAGE = "graphifyy"
+#: Pinned to the minor series this adapter's parsing was verified against, so
+#: an upstream release cannot change what gets installed under the user. The
+#: sql extra adds the tree-sitter grammar that indexes .sql files.
+PACKAGE = "graphifyy[sql]>=0.9.43,<0.10"
 BUILD_TIMEOUT = 900
+#: What the indexer prints, exiting 1, when it found nothing to index.
+EMPTY_GRAPH = "graph is empty"
 PROBE_TIMEOUT = 30
 
 #: Keys that unlock semantic extraction of documentation files. They are a
-#: bonus, not a requirement: see IndexMode below.
+#: bonus, not a requirement, and only used when the project opts in with
+#: context.index_docs_with_llm: see IndexMode below.
 API_KEY_VARS = (
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
@@ -57,7 +63,8 @@ class IndexMode(StrEnum):
     a reason to fall back; it just selects a cheaper mode.
     """
 
-    #: An API key is set: full extraction, documentation included.
+    #: Opted in via context.index_docs_with_llm and an API key is set: full
+    #: extraction, documentation sent to the provider.
     FULL = "full"
     #: Drive the local `claude` binary instead of an API key. Free of API
     #: billing but spends the user's subscription quota, so it is opt-in.
@@ -66,9 +73,13 @@ class IndexMode(StrEnum):
     CODE_ONLY = "code-only"
 
 
+def api_key_var() -> str:
+    """The name (never the value) of the first key semantic extraction could use."""
+    return next((v for v in API_KEY_VARS if os.environ.get(v, "").strip()), "")
+
+
 def has_api_key() -> bool:
-    """Is a key present that semantic extraction could use?"""
-    return any(os.environ.get(var, "").strip() for var in API_KEY_VARS)
+    return bool(api_key_var())
 
 
 def claude_cli_available() -> bool:
@@ -76,12 +87,42 @@ def claude_cli_available() -> bool:
     return ckplat.which("claude") is not None
 
 
-def resolve_mode(*, use_claude_cli: bool = False) -> IndexMode:
-    if has_api_key():
-        return IndexMode.FULL
+def resolve_mode(
+    *, use_claude_cli: bool = False, index_docs_with_llm: bool = False
+) -> IndexMode:
+    return explain_mode(
+        use_claude_cli=use_claude_cli, index_docs_with_llm=index_docs_with_llm
+    )[0]
+
+
+def explain_mode(
+    *, use_claude_cli: bool = False, index_docs_with_llm: bool = False
+) -> tuple[IndexMode, str]:
+    """The mode, and a sentence saying which settings and environment chose it."""
+    key = api_key_var()
+    if index_docs_with_llm and key:
+        return IndexMode.FULL, (
+            f"context.index_docs_with_llm is true and {key} is set, so "
+            "documentation is sent to that provider to be summarised"
+        )
     if use_claude_cli and claude_cli_available():
-        return IndexMode.CLAUDE_CLI
-    return IndexMode.CODE_ONLY
+        return IndexMode.CLAUDE_CLI, (
+            "context.use_claude_cli is true and the claude CLI is installed, so "
+            "documentation is summarised through your Claude subscription quota"
+        )
+    if key:
+        why = (
+            f"{key} is set, but context.index_docs_with_llm is false, so nothing "
+            "is sent to an LLM provider"
+        )
+    elif index_docs_with_llm:
+        why = "context.index_docs_with_llm is true, but no API key is set"
+    else:
+        why = "no LLM is enabled"
+    return IndexMode.CODE_ONLY, (
+        f"{why}: code is parsed locally and documentation is skipped. "
+        "The code map is all this tool needs."
+    )
 
 
 class GraphifyBackend:
@@ -91,10 +132,16 @@ class GraphifyBackend:
     priority = 100
 
     def __init__(
-        self, *, allow_install: bool = True, use_claude_cli: bool = False
+        self,
+        *,
+        allow_install: bool = True,
+        use_claude_cli: bool = False,
+        index_docs_with_llm: bool = False,
     ) -> None:
         self._allow_install = allow_install
-        self.mode = resolve_mode(use_claude_cli=use_claude_cli)
+        self.mode = resolve_mode(
+            use_claude_cli=use_claude_cli, index_docs_with_llm=index_docs_with_llm
+        )
         self._version: str | None = None
         self._flags: set[str] | None = None
         self._install_attempted = False
@@ -196,6 +243,9 @@ class GraphifyBackend:
             cmd += ["--backend", "claude-cli"]
 
         result = ckplat.run(cmd, timeout=BUILD_TIMEOUT, cwd=root)
+        if not result.ok and EMPTY_GRAPH in result.output:
+            # A repository with no code yet is a valid, empty index.
+            return self._empty()
         if not result.ok:
             raise BackendUnavailable(
                 f"{CLI} {self.version} failed ({result.code}): "
@@ -225,6 +275,13 @@ class GraphifyBackend:
         result = ckplat.run(cmd, timeout=BUILD_TIMEOUT, cwd=root)
         if not result.ok:
             log.debug("viewer generation skipped: %s", result.output[:300])
+
+    def _empty(self) -> IndexResult:
+        return IndexResult(
+            backend_name=self.name,
+            generated_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            stats={"source": CLI, "version": self.version, "mode": str(self.mode)},
+        )
 
     # -- parsing ------------------------------------------------------------
 
@@ -401,6 +458,8 @@ def _map_edge(value: str) -> EdgeKind:
 __all__ = [
     "API_KEY_VARS",
     "GraphifyBackend",
+    "api_key_var",
+    "explain_mode",
     "IndexMode",
     "claude_cli_available",
     "has_api_key",

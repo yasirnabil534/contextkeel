@@ -32,17 +32,19 @@ dependencies = [
   "platformdirs>=4.2",
   "tree-sitter>=0.23",
   "tree-sitter-language-pack>=0.7",
+  # Every generated editor config registers the MCP server, so it must work
+  # on a default install rather than behind an extra nobody installs.
+  "mcp>=2.0",
 ]
 
 [project.optional-dependencies]
 # Named for explicitness; already present in `dependencies` above.
 index = ["tree-sitter>=0.23", "tree-sitter-language-pack>=0.7"]
-mcp = ["mcp>=2.0"]
 
 [project.urls]
-Homepage = "https://github.com/contextkeel/contextkeel"
-Documentation = "https://github.com/contextkeel/contextkeel#readme"
-Issues = "https://github.com/contextkeel/contextkeel/issues"
+Homepage = "https://github.com/yasirnabil534/contextkeel"
+Documentation = "https://github.com/yasirnabil534/contextkeel#readme"
+Issues = "https://github.com/yasirnabil534/contextkeel/issues"
 
 # Both names run the same Typer app.
 [project.scripts]

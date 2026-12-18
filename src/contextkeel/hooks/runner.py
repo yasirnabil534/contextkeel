@@ -10,22 +10,21 @@ product promise. A hook that silently does nothing is a missed optimisation.
 Those are not close, so every exception is caught, logged to file, and
 swallowed.
 
-Work is also debounced: a burst of twenty writes must trigger one index
-update, not twenty.
+Nothing slow runs here. Index refreshes are handed to a detached background
+worker (see :mod:`contextkeel.hooks.syncjob`), which is debounced and locked
+per repository, so the hook returns at once and a build is never cut off
+mid-write.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
-import threading
 from pathlib import Path
 
 log = logging.getLogger("contextkeel")
-
-WALL_CLOCK_TIMEOUT = 5.0
-DEBOUNCE_SECONDS = 45.0
 
 _ENVELOPE = "{}"
 
@@ -53,51 +52,79 @@ def _file_path_from(payload: dict) -> Path | None:
     return None
 
 
+def _project_root(payload: dict) -> Path:
+    """The session's repository, not wherever the edited file happens to be.
+
+    Claude Code sends ``cwd``; Cursor sends ``workspace_roots``. Hooks run
+    with the project as their working directory either way.
+    """
+    from contextkeel import paths
+
+    roots = payload.get("workspace_roots") or []
+    start = payload.get("cwd") or (roots[0] if roots else None)
+    return paths.find_repo_root(Path(str(start)) if start else None)
+
+
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def tidy_text(text: str) -> str:
+    """Trim trailing whitespace and collapse blank runs, outside code fences.
+
+    Fenced code is copied verbatim, and a trailing two-space hard line break
+    is kept, because both are meaningful markdown rather than noise.
+    """
+    out: list[str] = []
+    fence = ""
+    blank_run = 0
+    for line in text.split("\n"):
+        if fence:
+            out.append(line)
+            if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
+                fence = ""
+            continue
+        opening = _FENCE.match(line)
+        if opening:
+            fence = opening.group(1)
+            out.append(line.rstrip())
+            blank_run = 0
+            continue
+        stripped = line.rstrip()
+        if not stripped:
+            blank_run += 1
+            if blank_run > 1:
+                continue
+            out.append("")
+            continue
+        blank_run = 0
+        hard_break = line[len(stripped) :].startswith("  ")
+        out.append(stripped + ("  " if hard_break else ""))
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
 def tidy_markdown(payload: dict) -> None:
-    """Normalise whitespace in a markdown file that was just written."""
+    """Normalise a note in this repository's vault that was just written."""
+    from contextkeel.config import load as load_config
+
     path = _file_path_from(payload)
     if path is None or path.suffix.lower() != ".md" or not path.is_file():
         return
+    root = _project_root(payload)
+    vault = (root / load_config(root).context.vault).resolve()
+    if not path.resolve().is_relative_to(vault):
+        return
     original = path.read_text(encoding="utf-8", errors="replace")
-    tidied = "\n".join(line.rstrip() for line in original.split("\n"))
-    while "\n\n\n" in tidied:
-        tidied = tidied.replace("\n\n\n", "\n\n")
-    tidied = tidied.rstrip("\n") + "\n"
+    tidied = tidy_text(original)
     if tidied != original:
         path.write_text(tidied, encoding="utf-8")
 
 
 def sync_index(payload: dict, *, force: bool = False) -> None:
-    """Refresh the index, debounced against recent runs."""
-    from contextkeel import paths
-    from contextkeel import state as state_mod
-    from contextkeel.config import load as load_config
-    from contextkeel.config import resolve
-    from contextkeel.graph import registry, report
+    """Hand the refresh to a background worker; never build in the hook."""
+    from contextkeel.hooks import syncjob
 
-    path = _file_path_from(payload)
-    layout = paths.layout(path.parent if path else None)
-    layout.ensure()
-
-    current = state_mod.load(layout.state_file)
-    if not force and current.seconds_since_hook() < DEBOUNCE_SECONDS:
-        log.debug("hook debounced (%.1fs since last run)", current.seconds_since_hook())
-        return
-
-    cfg = resolve(load_config(layout.root), layout.root)
-    selection = registry.select(
-        current,
-        pinned=cfg.context.backend,
-        allow_install=False,
-        use_claude_cli=cfg.context.use_claude_cli,
-    )
-    result = registry.build_index(selection, layout.root, incremental=True)
-    report.write(result, layout.index)
-
-    registry.remember(current, selection)
-    current.touch_hook()
-    current.touch_sync()
-    state_mod.save(current, layout.state_file)
+    outcome = syncjob.request(_project_root(payload), force=force)
+    log.debug("sync hook: %s", outcome)
 
 
 HANDLERS = {
@@ -125,28 +152,9 @@ def run(name: str) -> int:
         if handler is None:
             log.debug("unknown hook %r", name)
         else:
-            # Hard wall clock: exceeding it abandons the work, not the edit.
-            done = threading.Event()
-            error: list[BaseException] = []
-
-            def _target() -> None:
-                try:
-                    handler(payload)
-                except BaseException as exc:  # noqa: BLE001 - fail open
-                    error.append(exc)
-                finally:
-                    done.set()
-
-            worker = threading.Thread(target=_target, daemon=True)
-            worker.start()
-            if not done.wait(WALL_CLOCK_TIMEOUT):
-                log.warning(
-                    "hook %s exceeded %.1fs; abandoning", name, WALL_CLOCK_TIMEOUT
-                )
-            elif error:
-                log.warning("hook %s failed: %s", name, error[0], exc_info=error[0])
+            handler(payload)
     except BaseException as exc:  # noqa: BLE001 - nothing may escape
-        log.warning("hook %s crashed: %s", name, exc, exc_info=exc)
+        log.warning("hook %s failed: %s", name, exc, exc_info=exc)
 
     # stdout carries the protocol envelope and nothing else.
     sys.stdout.write(_ENVELOPE)
@@ -154,4 +162,4 @@ def run(name: str) -> int:
     return 0
 
 
-__all__ = ["DEBOUNCE_SECONDS", "HANDLERS", "WALL_CLOCK_TIMEOUT", "run"]
+__all__ = ["HANDLERS", "run", "tidy_text"]

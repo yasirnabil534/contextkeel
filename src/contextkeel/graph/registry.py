@@ -24,11 +24,18 @@ log = logging.getLogger("contextkeel")
 
 
 def all_backends(
-    *, allow_install: bool = True, use_claude_cli: bool = False
+    *,
+    allow_install: bool = True,
+    use_claude_cli: bool = False,
+    index_docs_with_llm: bool = False,
 ) -> list[GraphBackend]:
     """Highest priority first."""
     backends: list[GraphBackend] = [
-        GraphifyBackend(allow_install=allow_install, use_claude_cli=use_claude_cli),
+        GraphifyBackend(
+            allow_install=allow_install,
+            use_claude_cli=use_claude_cli,
+            index_docs_with_llm=index_docs_with_llm,
+        ),
         FallbackBackend(),
     ]
     return sorted(backends, key=lambda b: b.priority, reverse=True)
@@ -45,6 +52,9 @@ class Selection:
     #: one bad run would otherwise downgrade the user permanently and
     #: silently, with no path back.
     probed_name: str = ""
+    #: The highest-priority backend. A successful run on it means the
+    #: workspace is healthy, whatever an earlier run recorded.
+    preferred: str = ""
 
     def __post_init__(self) -> None:
         if self.skipped is None:
@@ -61,13 +71,19 @@ def select(
     allow_install: bool = True,
     refresh: bool = False,
     use_claude_cli: bool = False,
+    index_docs_with_llm: bool = False,
 ) -> Selection:
     """Choose a backend.
 
     Precedence: explicit ``--backend`` flag, then ``context.backend`` pinned in
-    project.yml, then the cached choice, then a fresh probe by priority.
+    project.yml, then the cached choice if it is the preferred backend, then a
+    fresh probe by priority.
     """
-    backends = all_backends(allow_install=allow_install, use_claude_cli=use_claude_cli)
+    backends = all_backends(
+        allow_install=allow_install,
+        use_claude_cli=use_claude_cli,
+        index_docs_with_llm=index_docs_with_llm,
+    )
     by_name = {b.name: b for b in backends}
     preferred = backends[0].name
 
@@ -85,14 +101,27 @@ def select(
             backend=backend,
             degraded=backend.name != preferred,
             reason=f"selected explicitly ({'flag' if override else 'project.yml'})",
+            preferred=preferred,
         )
 
-    if not refresh and state.selected_backend in by_name:
+    cached = state.selected_backend in by_name
+    if not refresh and cached and state.selected_backend == preferred:
         backend = by_name[state.selected_backend]
         return Selection(
             backend=backend,
             degraded=state.backend_degraded,
             reason=state.backend_reason or "cached selection",
+            preferred=preferred,
+        )
+
+    if not refresh and cached:
+        # A cached fallback is re-probed, because the preferred backend may
+        # have been installed since; but without installing, so a machine that
+        # cannot install it does not retry the install on every command.
+        backends = all_backends(
+            allow_install=False,
+            use_claude_cli=use_claude_cli,
+            index_docs_with_llm=index_docs_with_llm,
         )
 
     skipped: list[tuple[str, str]] = []
@@ -110,7 +139,11 @@ def select(
                 else "available"
             )
             return Selection(
-                backend=backend, degraded=degraded, reason=reason, skipped=skipped
+                backend=backend,
+                degraded=degraded,
+                reason=reason,
+                skipped=skipped,
+                preferred=preferred,
             )
         skipped.append((backend.name, "not available on this machine"))
 
@@ -121,6 +154,7 @@ def select(
         degraded=True,
         reason="no backend probed successfully",
         skipped=skipped,
+        preferred=preferred,
     )
 
 
@@ -146,7 +180,7 @@ def build_index(
     """
     backend = selection.backend
     try:
-        return backend.update(root) if incremental else backend.build(root)
+        result = backend.update(root) if incremental else backend.build(root)
     except BackendUnavailable as exc:
         if isinstance(backend, FallbackBackend):
             raise
@@ -157,6 +191,11 @@ def build_index(
         # backend rather than inheriting today's failure forever.
         selection.backend = FallbackBackend()
         return selection.backend.build(root)
+
+    if backend.name == selection.preferred and selection.degraded:
+        selection.degraded = False
+        selection.reason = "available"
+    return result
 
 
 __all__ = ["Selection", "all_backends", "build_index", "remember", "select"]

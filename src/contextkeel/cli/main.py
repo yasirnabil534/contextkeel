@@ -233,6 +233,15 @@ def hook(name: str) -> None:
     raise typer.Exit(run(name))
 
 
+@app.command(name="_sync-worker", hidden=True)
+def sync_worker() -> None:
+    """Internal: the background index refresh a hook requested."""
+    from contextkeel import paths
+    from contextkeel.hooks import syncjob
+
+    raise typer.Exit(syncjob.run_worker(paths.find_repo_root(_root())))
+
+
 def main() -> int:
     """Console-script entry point with the top-level error handler."""
     from contextkeel.errors import ContextkeelError

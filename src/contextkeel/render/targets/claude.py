@@ -101,6 +101,45 @@ this workspace runs, along with every available override.
 """
 
 
+#: Files that commonly hold secrets. `.env` variants are listed one by one
+#: rather than as `.env.*`, so `.env.example` stays readable.
+SECRET_FILES = (
+    ".env",
+    ".env.local",
+    ".env.*.local",
+    ".env.development",
+    ".env.dev",
+    ".env.production",
+    ".env.prod",
+    ".env.staging",
+    ".env.test",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.secret",
+    "id_rsa*",
+    "id_ecdsa*",
+    "id_ed25519*",
+    "credentials*.json",
+    "secrets*",
+)
+
+#: Shell commands that print a file. Denying them is best-effort only: a
+#: command can always be phrased another way (`sed -n p`, `python -c ...`).
+FILE_READERS = ("cat", "head", "tail", "less")
+
+
+def secret_deny_rules() -> list[str]:
+    read = [f"Read(**/{name})" for name in SECRET_FILES]
+    shell = [
+        f"Bash({reader} {name if name.startswith('*') else '*' + name})"
+        for reader in FILE_READERS
+        for name in SECRET_FILES
+    ]
+    return read + shell
+
+
 def _settings(hooks: list[HookDef], allowed_commands: list[str]) -> str:
     allow = [
         "Read",
@@ -121,14 +160,7 @@ def _settings(hooks: list[HookDef], allowed_commands: list[str]) -> str:
             "allow": sorted(set(allow)),
             # Sorted, because the merge in hooks.install sorts too — if the
             # two disagreed, every run would "update" this file forever.
-            "deny": sorted(
-                [
-                    "Read(**/.env)",
-                    "Read(**/.env.*)",
-                    "Read(**/*.secret)",
-                    "Read(**/secrets.json)",
-                ]
-            ),
+            "deny": sorted(secret_deny_rules()),
         },
         "hooks": _hooks_payload(hooks),
     }
@@ -153,4 +185,4 @@ def _hooks_payload(hooks: list[HookDef]) -> dict:
     return grouped
 
 
-__all__ = ["CAPS", "render"]
+__all__ = ["CAPS", "SECRET_FILES", "render", "secret_deny_rules"]

@@ -52,15 +52,16 @@ jobs:
           repository-url: ${{ (github.event_name == 'workflow_dispatch' && inputs.test_pypi) && 'https://test.pypi.org/legacy/' || '' }}
 
   smoke:
-    needs: publish
+    needs: build
     runs-on: ubuntu-latest
     container: ubuntu:22.04
     steps:
-      - name: Install the just-published version from scratch
+      - name: Install the tagged release from scratch, as the installer does
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           set -eu
           apt-get update -qq && apt-get install -y -qq curl git >/dev/null
           curl -LsSf https://astral.sh/uv/install.sh | sh
           export PATH="$HOME/.local/bin:$PATH"
-          uv tool install contextkeel
+          uv tool install "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz"
           ckeel --version

@@ -355,3 +355,189 @@ def test_authored_content_IS_committed(initialised: Path):
         "notes must travel with the repo"
     )
     assert "AGENTS.md" in tracked, "shared conventions are human-readable and portable"
+
+
+# -- shell edits refresh the index too -------------------------------------
+
+
+def test_shell_commands_trigger_the_sync_hook_in_claude(initialised: Path):
+    settings = json.loads(
+        (initialised / ".claude" / "settings.json").read_text(encoding="utf-8")
+    )
+    bash_sync = [
+        entry
+        for entry in settings["hooks"]["PostToolUse"]
+        if re.fullmatch(entry["matcher"], "Bash")
+        and any(h["command"] == "ckeel _hook sync" for h in entry["hooks"])
+    ]
+    assert bash_sync, settings["hooks"]["PostToolUse"]
+    tidy_on_bash = [
+        entry
+        for entry in settings["hooks"]["PostToolUse"]
+        if re.fullmatch(entry["matcher"], "Bash")
+        and any("tidy" in h["command"] for h in entry["hooks"])
+    ]
+    assert not tidy_on_bash
+
+
+def test_cursor_refreshes_after_shell_commands_and_on_stop(initialised: Path):
+    hooks = json.loads(
+        (initialised / ".cursor" / "hooks.json").read_text(encoding="utf-8")
+    )["hooks"]
+    assert [h["command"] for h in hooks["afterShellExecution"]] == ["ckeel _hook sync"]
+    assert [h["command"] for h in hooks["stop"]] == ["ckeel _hook sync-on-stop"]
+    assert "ckeel _hook sync-on-stop" not in [
+        h["command"] for h in hooks["afterFileEdit"]
+    ]
+
+
+# -- shared JSON configs: we own our entries, not the file ------------------
+
+
+def _render(root: Path, *, check: bool = False) -> engine.RenderReport:
+    workspace = open_workspace(root)
+    known = {
+        k: v
+        for k, v in workspace.state.rendered_fingerprints.items()
+        if not k.startswith("vault:")
+    }
+    return engine.render(
+        root,
+        workspace.config,
+        workspace.vault_dir,
+        default_hooks(),
+        known,
+        check=check,
+    )
+
+
+def test_editor_added_permissions_are_not_a_hand_edit(initialised: Path):
+    """Claude Code's "always allow" appends to the file; we must keep updating it."""
+    path = initialised / ".claude" / "settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["permissions"]["allow"].append("Bash(npm run lint:*)")
+    settings["permissions"]["defaultMode"] = "acceptEdits"
+    settings["permissions"]["ask"] = ["Bash(git push:*)"]
+    settings["model"] = "opus"
+    # As if written by an older version: one of our hooks is missing.
+    settings["hooks"]["PostToolUse"] = settings["hooks"]["PostToolUse"][:1]
+    path.write_text(json.dumps(settings, indent=4), encoding="utf-8")
+
+    report = _render(initialised)
+
+    assert ".claude/settings.json" not in report.conflicts
+    assert ".claude/settings.json" in report.updated
+    merged = json.loads(path.read_text(encoding="utf-8"))
+    assert "Bash(npm run lint:*)" in merged["permissions"]["allow"]
+    assert merged["permissions"]["defaultMode"] == "acceptEdits"
+    assert merged["permissions"]["ask"] == ["Bash(git push:*)"]
+    assert merged["model"] == "opus"
+    commands = [
+        h["command"] for e in merged["hooks"]["PostToolUse"] for h in e["hooks"]
+    ]
+    assert commands.count("ckeel _hook sync") == 2
+    assert not _render(initialised, check=True).changed, "merge is not stable"
+
+
+def test_user_added_mcp_servers_survive_and_ours_stay_current(initialised: Path):
+    for rel in (".mcp.json", ".cursor/mcp.json", ".continue/mcpServers/mcp.json"):
+        path = initialised / rel
+        config = json.loads(path.read_text(encoding="utf-8"))
+        config["mcpServers"]["mine"] = {"command": "my-server", "args": []}
+        config["mcpServers"]["contextkeel"]["args"] = ["stale"]
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+    report = _render(initialised)
+
+    for rel in (".mcp.json", ".cursor/mcp.json", ".continue/mcpServers/mcp.json"):
+        assert rel not in report.conflicts
+        servers = json.loads((initialised / rel).read_text(encoding="utf-8"))[
+            "mcpServers"
+        ]
+        assert servers["mine"] == {"command": "my-server", "args": []}
+        assert servers["contextkeel"]["args"][0] == "mcp-serve"
+
+
+def test_unparseable_shared_config_is_preserved_and_reported(initialised: Path):
+    path = initialised / ".claude" / "settings.json"
+    path.write_text("{ not json", encoding="utf-8")
+
+    report = _render(initialised)
+
+    assert ".claude/settings.json" in report.conflicts
+    assert path.read_text(encoding="utf-8") == "{ not json"
+
+
+# -- secrets ----------------------------------------------------------------
+
+SECRET_PATHS = [
+    ".env",
+    "app/.env.local",
+    ".env.production",
+    ".env.staging.local",
+    "certs/server.pem",
+    "tls.key",
+    "home/.ssh/id_rsa",
+    "id_ed25519",
+    "keystore.p12",
+    "credentials.json",
+    "credentials-prod.json",
+    "config/secrets.yaml",
+]
+
+
+def _deny(root: Path) -> list[str]:
+    settings = json.loads((root / ".claude" / "settings.json").read_text("utf-8"))
+    return settings["permissions"]["deny"]
+
+
+def _rule_globs(deny: list[str], tool: str) -> list[str]:
+    return [r[len(tool) + 1 : -1] for r in deny if r.startswith(f"{tool}(")]
+
+
+def _read_denied(deny: list[str], path: str) -> bool:
+    import fnmatch
+
+    name = path.rsplit("/", 1)[-1]
+    return any(
+        fnmatch.fnmatchcase(name, glob.removeprefix("**/"))
+        for glob in _rule_globs(deny, "Read")
+    )
+
+
+def _bash_denied(deny: list[str], command: str) -> bool:
+    import fnmatch
+
+    return any(fnmatch.fnmatchcase(command, g) for g in _rule_globs(deny, "Bash"))
+
+
+@pytest.mark.parametrize("path", SECRET_PATHS)
+def test_common_secret_files_are_denied_to_read(initialised: Path, path: str):
+    assert _read_denied(_deny(initialised), path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cat .env", "head config/secrets.yaml", "tail tls.key", "cat certs/server.pem"],
+)
+def test_common_shell_reads_of_secrets_are_denied(initialised: Path, command: str):
+    assert _bash_denied(_deny(initialised), command)
+
+
+def test_the_example_env_file_stays_readable(initialised: Path):
+    deny = _deny(initialised)
+    assert not _read_denied(deny, ".env.example")
+    assert not _bash_denied(deny, "cat .env.example")
+
+
+def test_retired_deny_rules_are_removed_and_user_rules_kept(initialised: Path):
+    path = initialised / ".claude" / "settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["permissions"]["deny"] += ["Read(**/.env.*)", "Read(**/my-vault.txt)"]
+    path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+    _render(initialised)
+
+    deny = _deny(initialised)
+    assert "Read(**/.env.*)" not in deny
+    assert "Read(**/my-vault.txt)" in deny

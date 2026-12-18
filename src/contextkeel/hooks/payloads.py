@@ -14,6 +14,9 @@ TIDY = "tidy"
 SYNC = "sync"
 SYNC_ON_STOP = "sync-on-stop"
 
+#: Claude Code's name for its shell tool; targets map it to their own event.
+SHELL_MATCHER = "Bash"
+
 
 def default_hooks() -> list[HookDef]:
     """The hooks this tool owns.
@@ -33,6 +36,14 @@ def default_hooks() -> list[HookDef]:
             matcher="Write|Edit|MultiEdit",
             command=["ckeel", "_hook", SYNC],
         ),
+        # Shell edits (sed, git merge, codegen) change files too. The sync
+        # hook only requests a debounced background refresh, so running it
+        # after every command costs a stat call, not a build.
+        HookDef(
+            event="PostToolUse",
+            matcher=SHELL_MATCHER,
+            command=["ckeel", "_hook", SYNC],
+        ),
         HookDef(
             event="Stop",
             matcher="*",
@@ -41,4 +52,4 @@ def default_hooks() -> list[HookDef]:
     ]
 
 
-__all__ = ["SYNC", "SYNC_ON_STOP", "TIDY", "default_hooks"]
+__all__ = ["SHELL_MATCHER", "SYNC", "SYNC_ON_STOP", "TIDY", "default_hooks"]

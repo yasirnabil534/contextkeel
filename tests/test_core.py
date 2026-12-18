@@ -9,10 +9,11 @@ import pytest
 
 from contextkeel import config as config_mod
 from contextkeel import paths
+from contextkeel import platform as ckplat
 from contextkeel import state as state_mod
 from contextkeel.cli import plan as plan_cmd
 from contextkeel.errors import BackendUnavailable, StateError
-from contextkeel.hooks import runner
+from contextkeel.hooks import runner, syncjob
 from contextkeel.vault import changelog, notes, scaffold
 
 # -- config ----------------------------------------------------------------
@@ -187,27 +188,157 @@ def test_hook_reads_both_payload_shapes():
     assert runner._file_path_from(flat) == Path("/x/a.md")
 
 
-def test_tidy_normalises_markdown(tmp_path: Path):
-    path = tmp_path / "note.md"
-    path.write_text("a   \n\n\n\nb\n\n\n", encoding="utf-8")
-    runner.tidy_markdown({"file_path": str(path)})
-    assert path.read_text(encoding="utf-8") == "a\n\nb\n"
+def _tidy(root: Path, path: Path, text: str) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    runner.tidy_markdown({"cwd": str(root), "tool_input": {"file_path": str(path)}})
+    return path.read_text(encoding="utf-8")
 
 
-def test_sync_hook_is_debounced(node_repo: Path, no_preferred_backend):
+def test_tidy_normalises_vault_notes(empty_repo: Path):
+    note = empty_repo / "Vault" / "note.md"
+    assert _tidy(empty_repo, note, "a \t\n\n\n\nb\n\n\n") == "a\n\nb\n"
+
+
+def test_tidy_leaves_markdown_outside_the_vault_alone(empty_repo: Path, tmp_path):
+    messy = "a   \n\n\n\nb\n\n\n"
+    assert _tidy(empty_repo, empty_repo / "README.md", messy) == messy
+    elsewhere = tmp_path / "elsewhere" / "Vault" / "note.md"
+    assert _tidy(empty_repo, elsewhere, messy) == messy
+
+
+def test_tidy_keeps_fenced_code_verbatim(empty_repo: Path):
+    text = "x\n\n```py\ndef f():  \n\n\n\n    pass\t\n```\n\n~~~\na  \n\n\n~~~\n"
+    assert _tidy(empty_repo, empty_repo / "Vault" / "code.md", text) == text
+
+
+def test_tidy_keeps_a_two_space_hard_line_break(empty_repo: Path):
+    text = "first line  \nsecond line\n"
+    assert _tidy(empty_repo, empty_repo / "Vault" / "break.md", text) == text
+
+
+def _pin_builtin_backend(root: Path) -> None:
+    """Workers run in a fresh process, so pin the bundled indexer on disk."""
+    project = root / "project.yml"
+    text = project.read_text(encoding="utf-8")
+    assert "backend: ''" in text
+    project.write_text(
+        text.replace("backend: ''", "backend: builtin"), encoding="utf-8"
+    )
+
+
+def test_sync_hook_returns_at_once_and_the_worker_rebuilds(
+    node_repo: Path, no_preferred_backend
+):
+    """The real hook, as an editor runs it: a subprocess fed a JSON payload."""
+    import subprocess
+    import sys
+    import time
+
+    from contextkeel.cli import init as init_cmd
+
+    init_cmd.run(node_repo, auto=True, no_viewer=True)
+    _pin_builtin_backend(node_repo)
+    layout = paths.layout(node_repo)
+    layout.index_json.unlink()
+
+    started = time.monotonic()
+    proc = subprocess.run(
+        [sys.executable, "-m", "contextkeel.cli.main", "_hook", "sync"],
+        input=json.dumps({"cwd": str(node_repo), "tool_name": "Bash"}),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0
+    assert proc.stdout == "{}"
+    assert time.monotonic() - started < 15
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if layout.index_json.is_file() and not syncjob.is_locked(layout):
+            break
+        time.sleep(0.2)
+    assert layout.index_json.is_file(), "the background worker never wrote the index"
+    assert not (layout.workspace / "sync.lock").exists(), "the lock was not released"
+
+
+def test_sync_requests_are_debounced_but_stop_always_runs(
+    node_repo: Path, no_preferred_backend, monkeypatch
+):
+    from contextkeel.cli import init as init_cmd
+
+    init_cmd.run(node_repo, auto=True, no_viewer=True)
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(
+        ckplat, "spawn_detached", lambda cmd, cwd=None: spawned.append(cmd)
+    )
+
+    assert syncjob.request(node_repo) is syncjob.Outcome.SPAWNED
+    assert syncjob.request(node_repo) is syncjob.Outcome.DEBOUNCED
+    assert syncjob.request(node_repo, force=True) is syncjob.Outcome.SPAWNED
+    assert len(spawned) == 2
+    assert all(cmd[-1] == "_sync-worker" for cmd in spawned)
+
+
+def test_a_request_during_a_running_sync_reruns_it_once(
+    node_repo: Path, no_preferred_backend, monkeypatch
+):
+    from contextkeel.cli import init as init_cmd
+
+    init_cmd.run(node_repo, auto=True, no_viewer=True)
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(
+        ckplat, "spawn_detached", lambda cmd, cwd=None: spawned.append(cmd)
+    )
+    passes: list[int] = []
+
+    def refresh(root: Path) -> None:
+        passes.append(1)
+        if len(passes) == 1:
+            # An edit lands while the first pass is building.
+            assert syncjob.request(root, force=True) is syncjob.Outcome.QUEUED
+
+    syncjob.run_worker(node_repo, refresh)
+
+    assert len(passes) == 2
+    assert not spawned, "a second worker was started alongside the first"
+    assert not syncjob.is_locked(paths.layout(node_repo))
+
+
+def test_a_second_worker_does_not_run_while_one_holds_the_lock(
+    node_repo: Path, no_preferred_backend
+):
     from contextkeel.cli import init as init_cmd
 
     init_cmd.run(node_repo, auto=True, no_viewer=True)
     layout = paths.layout(node_repo)
-    current = state_mod.load(layout.state_file)
-    current.touch_hook()
-    state_mod.save(current, layout.state_file)
+    ran: list[Path] = []
+    with syncjob.held(layout) as acquired:
+        assert acquired
+        syncjob.run_worker(node_repo, ran.append)
+    assert not ran
+    assert (layout.workspace / "sync.dirty").exists()
 
-    before = layout.index_json.stat().st_mtime_ns
-    runner.sync_index({"file_path": str(node_repo / "src" / "app.ts")})
-    assert layout.index_json.stat().st_mtime_ns == before, (
-        "debounce did not suppress the run"
-    )
+
+def test_a_failed_index_write_keeps_the_previous_index(tmp_path: Path, monkeypatch):
+    import os
+
+    from contextkeel.graph import report
+    from contextkeel.graph.base import IndexResult, Node
+
+    report.write(IndexResult(nodes=[Node(id="old")]), tmp_path)
+    before = (tmp_path / "index.json").read_text(encoding="utf-8")
+
+    def interrupted(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(OSError):
+        report.write(IndexResult(nodes=[Node(id="new")]), tmp_path)
+
+    assert (tmp_path / "index.json").read_text(encoding="utf-8") == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["REPORT.md", "index.json"]
 
 
 # -- plan format -----------------------------------------------------------

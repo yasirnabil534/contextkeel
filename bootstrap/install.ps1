@@ -12,12 +12,16 @@
 
 $ErrorActionPreference = 'Stop'
 
-# Tried in order unless CONTEXTKEEL_REF overrides. PyPI first so publishing
-# the package makes this work with no edit; the repository tarball serves
-# until then (a tarball, not git+https, so git is not made a requirement).
+# The install source: the repository tarball for one release tag, never a
+# package-index name (an unclaimed name there could be anyone's code) and never
+# a moving branch. Releasing bumps the tag; see docs/releasing.md. A tarball,
+# not git+https, so git is not made a requirement. CONTEXTKEEL_REF overrides
+# the source outright.
+$Tag = $env:CONTEXTKEEL_TAG
+if (-not $Tag) { $Tag = 'v0.1.0' }
+$RepoTarball = "https://github.com/yasirnabil534/contextkeel/archive/refs/tags/$Tag.tar.gz"
 $Package     = $env:CONTEXTKEEL_REF
-$PypiName    = 'contextkeel'
-$RepoTarball = 'https://github.com/yasirnabil534/contextkeel/archive/refs/heads/main.tar.gz'
+if (-not $Package) { $Package = $RepoTarball }
 $PythonMin = '3.11'
 $BinDir    = Join-Path $env:USERPROFILE '.local\bin'
 
@@ -74,15 +78,9 @@ function Try-Install([string]$Source) {
 }
 
 function Install-Tool {
-    if (Have 'uv') {
-        if ($Package) { return (Try-Install $Package) }
-        if (Try-Install $PypiName) { return $true }
-        if (Try-Install $RepoTarball) { return $true }
-        return $false
-    }
+    if (Have 'uv') { return (Try-Install $Package) }
     if (-not (Ensure-SystemPython)) { return $false }
-    $source = if ($Package) { $Package } else { $RepoTarball }
-    python -m pip install --user --upgrade $source 2>$null | Out-Null
+    python -m pip install --user --upgrade $Package 2>$null | Out-Null
     return ($LASTEXITCODE -eq 0)
 }
 

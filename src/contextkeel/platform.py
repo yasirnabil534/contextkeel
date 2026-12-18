@@ -150,6 +150,29 @@ def run(
     return result
 
 
+def spawn_detached(cmd: list[str], *, cwd: Path | None = None) -> None:
+    """Start ``cmd`` fully detached and return immediately.
+
+    The child gets no inherited stdio, so a caller that waits for its own
+    stdout to close (an editor running a hook) is not held open by it, and it
+    leaves the caller's session/process group, so it survives the caller.
+    """
+    kwargs: dict = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "cwd": str(cwd) if cwd else None,
+        "close_fds": True,
+    }
+    if is_windows():
+        kwargs["creationflags"] = (
+            subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        )
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(cmd, **kwargs)  # noqa: S603 - argument list, never shell
+
+
 def ensure_on_path(directory: Path) -> bool:
     """Persistently add ``directory`` to the user's PATH.
 
@@ -218,6 +241,7 @@ __all__ = [
     "is_windows",
     "package_manager",
     "run",
+    "spawn_detached",
     "user_bin_dir",
     "which",
 ]

@@ -15,7 +15,6 @@ than delaying the handshake.
 from __future__ import annotations
 
 import logging
-import sys
 from pathlib import Path
 
 from contextkeel.mcp.tools import HANDLERS, TOOL_SCHEMAS
@@ -31,17 +30,10 @@ def _silence_console() -> None:
 
 
 def serve(root: Path | None = None) -> int:
-    try:
-        import anyio
-        import mcp.types as types
-        from mcp.server.lowlevel.server import Server
-        from mcp.server.stdio import stdio_server
-    except ImportError:
-        print(
-            "The MCP server needs the 'mcp' extra: uv tool install 'contextkeel[mcp]'",
-            file=sys.stderr,
-        )
-        return 1
+    import anyio
+    import mcp.types as types
+    from mcp.server.lowlevel.server import Server
+    from mcp.server.stdio import stdio_server
 
     from contextkeel import paths
     from contextkeel.__about__ import __version__

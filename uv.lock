@@ -171,6 +171,7 @@ name = "contextkeel"
 source = { editable = "." }
 dependencies = [
     { name = "jinja2" },
+    { name = "mcp" },
     { name = "platformdirs" },
     { name = "pydantic" },
     { name = "ruamel-yaml" },
@@ -184,9 +185,6 @@ index = [
     { name = "tree-sitter" },
     { name = "tree-sitter-language-pack" },
 ]
-mcp = [
-    { name = "mcp" },
-]
 
 [package.dev-dependencies]
 dev = [
@@ -198,7 +196,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "jinja2", specifier = ">=3.1" },
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.0" },
+    { name = "mcp", specifier = ">=2.0" },
     { name = "platformdirs", specifier = ">=4.2" },
     { name = "pydantic", specifier = ">=2.6" },
     { name = "ruamel-yaml", specifier = ">=0.18" },
@@ -208,7 +206,7 @@ requires-dist = [
     { name = "tree-sitter-language-pack", marker = "extra == 'index'", specifier = ">=0.7" },
     { name = "typer", specifier = ">=0.12" },
 ]
-provides-extras = ["index", "mcp"]
+provides-extras = ["index"]
 
 [package.metadata.requires-dev]
 dev = [

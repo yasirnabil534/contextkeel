@@ -99,6 +99,10 @@ class Context(_Base):
     #: Off by default: it spends the user's Claude subscription quota on every
     #: index build, and that is not a cost to incur without being asked.
     use_claude_cli: bool = False
+    #: Let the indexer send documentation to an LLM provider for summaries,
+    #: using an API key found in the environment. Off by default: a key that
+    #: happens to be exported is not consent to upload the repository's docs.
+    index_docs_with_llm: bool = False
 
 
 class Config(_Base):

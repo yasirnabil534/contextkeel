@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -261,3 +262,40 @@ def test_notes_must_be_markdown(served: Path):
 
 def test_missing_note_is_a_message_not_a_crash(served: Path):
     assert "No such note" in mcp_tools.read_note(served, "Context/Nope.md")
+
+
+# -- doctor proves the configured server actually starts --------------------
+
+
+def _doctor_checks(root: Path, capsys) -> dict[str, dict]:
+    from contextkeel.cli import doctor as doctor_cmd
+
+    capsys.readouterr()
+    doctor_cmd.run(root, json_mode=True)
+    payload = json.loads(capsys.readouterr().out)
+    return {c["name"]: c for c in payload["checks"]}
+
+
+def test_doctor_completes_a_real_mcp_handshake(served: Path, capsys):
+    check = _doctor_checks(served, capsys)["mcp/server"]
+    assert check["status"] == "ok", check
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stub")
+def test_doctor_fails_when_the_configured_server_cannot_start(
+    served: Path, tmp_path: Path, monkeypatch, capsys
+):
+    """The default-install bug: .mcp.json pointed at a server that exited."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake = fake_bin / "ckeel"
+    fake.write_text(
+        "#!/bin/sh\necho \"The MCP server needs the 'mcp' extra\" >&2\nexit 1\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+
+    check = _doctor_checks(served, capsys)["mcp/server"]
+    assert check["status"] == "fail"
+    assert "mcp" in check["detail"]
