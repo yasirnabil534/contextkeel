@@ -25,7 +25,13 @@ MERGEABLE = {".claude/settings.json", ".cursor/hooks.json", *MCP_FILES}
 
 #: Entries earlier versions generated and this one no longer does. They are
 #: ours to remove; anything else in the lists belongs to someone else.
-RETIRED_PERMISSIONS: dict[str, set[str]] = {"allow": set(), "deny": set()}
+RETIRED_PERMISSIONS: dict[str, set[str]] = {
+    "allow": set(),
+    "deny": {
+        "Read(**/.env.*)",  # also blocked .env.example
+        "Read(**/secrets.json)",  # subsumed by Read(**/secrets*)
+    },
+}
 
 
 def is_mergeable(rel: str) -> bool:

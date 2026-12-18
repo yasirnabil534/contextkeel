@@ -466,3 +466,78 @@ def test_unparseable_shared_config_is_preserved_and_reported(initialised: Path):
 
     assert ".claude/settings.json" in report.conflicts
     assert path.read_text(encoding="utf-8") == "{ not json"
+
+
+# -- secrets ----------------------------------------------------------------
+
+SECRET_PATHS = [
+    ".env",
+    "app/.env.local",
+    ".env.production",
+    ".env.staging.local",
+    "certs/server.pem",
+    "tls.key",
+    "home/.ssh/id_rsa",
+    "id_ed25519",
+    "keystore.p12",
+    "credentials.json",
+    "credentials-prod.json",
+    "config/secrets.yaml",
+]
+
+
+def _deny(root: Path) -> list[str]:
+    settings = json.loads((root / ".claude" / "settings.json").read_text("utf-8"))
+    return settings["permissions"]["deny"]
+
+
+def _rule_globs(deny: list[str], tool: str) -> list[str]:
+    return [r[len(tool) + 1 : -1] for r in deny if r.startswith(f"{tool}(")]
+
+
+def _read_denied(deny: list[str], path: str) -> bool:
+    import fnmatch
+
+    name = path.rsplit("/", 1)[-1]
+    return any(
+        fnmatch.fnmatchcase(name, glob.removeprefix("**/"))
+        for glob in _rule_globs(deny, "Read")
+    )
+
+
+def _bash_denied(deny: list[str], command: str) -> bool:
+    import fnmatch
+
+    return any(fnmatch.fnmatchcase(command, g) for g in _rule_globs(deny, "Bash"))
+
+
+@pytest.mark.parametrize("path", SECRET_PATHS)
+def test_common_secret_files_are_denied_to_read(initialised: Path, path: str):
+    assert _read_denied(_deny(initialised), path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cat .env", "head config/secrets.yaml", "tail tls.key", "cat certs/server.pem"],
+)
+def test_common_shell_reads_of_secrets_are_denied(initialised: Path, command: str):
+    assert _bash_denied(_deny(initialised), command)
+
+
+def test_the_example_env_file_stays_readable(initialised: Path):
+    deny = _deny(initialised)
+    assert not _read_denied(deny, ".env.example")
+    assert not _bash_denied(deny, "cat .env.example")
+
+
+def test_retired_deny_rules_are_removed_and_user_rules_kept(initialised: Path):
+    path = initialised / ".claude" / "settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["permissions"]["deny"] += ["Read(**/.env.*)", "Read(**/my-vault.txt)"]
+    path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+    _render(initialised)
+
+    deny = _deny(initialised)
+    assert "Read(**/.env.*)" not in deny
+    assert "Read(**/my-vault.txt)" in deny

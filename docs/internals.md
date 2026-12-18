@@ -85,6 +85,23 @@ editor's additions are never mistaken for a hand-edit. Edit one of the owned
 entries and the next render restores it; add your own entry instead. A file
 that is not valid JSON is left alone and reported by `ckeel doctor`.
 
+## Secrets
+
+`.claude/settings.json` denies the agent's `Read` tool on files that commonly
+hold secrets: `.env` and its usual variants (`.env.local`, `.env.*.local`,
+`.env.development`, `.env.dev`, `.env.production`, `.env.prod`,
+`.env.staging`, `.env.test`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.secret`,
+`id_rsa*`, `id_ecdsa*`, `id_ed25519*`, `credentials*.json` and `secrets*`.
+The `.env` variants are listed one by one so that `.env.example` stays
+readable.
+
+It also denies `cat`, `head`, `tail` and `less` on the same names through
+`Bash(...)` rules. **These shell denies are best-effort.** They match the
+command text, so the same file read any other way (`sed -n p .env`, a script,
+a pipe) is not blocked. Treat them as a guard against accidents, not as access
+control: keep real secrets out of the working tree. Cursor and Continue have no
+equivalent permission model, so they get neither.
+
 ## Hooks
 
 Hooks run as `ckeel _hook <name>` — an installed console script, which works
