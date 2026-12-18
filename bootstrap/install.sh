@@ -12,14 +12,15 @@
 
 set -eu
 
-# Install sources, tried in order unless CONTEXTKEEL_REF overrides them.
-# PyPI comes first so that publishing the package makes this work with no edit
-# here; until then the repository tarball serves. A tarball rather than
-# git+https on purpose: git+ would quietly make git a requirement of a tool
-# that otherwise installs everything it needs.
-PYPI_NAME="contextkeel"
-REPO_TARBALL="https://github.com/yasirnabil534/contextkeel/archive/refs/heads/main.tar.gz"
-PACKAGE="${CONTEXTKEEL_REF:-}"
+# The install source: the repository tarball for one release tag, never a
+# package-index name (an unclaimed name there could be anyone's code) and never
+# a moving branch. Releasing bumps CONTEXTKEEL_TAG; see docs/releasing.md.
+# A tarball rather than git+https on purpose: git+ would quietly make git a
+# requirement of a tool that otherwise installs everything it needs.
+# CONTEXTKEEL_REF overrides the source outright (any uv/pip requirement).
+CONTEXTKEEL_TAG="${CONTEXTKEEL_TAG:-v0.1.0}"
+REPO_TARBALL="https://github.com/yasirnabil534/contextkeel/archive/refs/tags/${CONTEXTKEEL_TAG}.tar.gz"
+PACKAGE="${CONTEXTKEEL_REF:-$REPO_TARBALL}"
 PYTHON_MIN="3.11"
 BIN_DIR="${HOME}/.local/bin"
 
@@ -76,16 +77,11 @@ try_install() {
 
 install_tool() {
   if have uv; then
-    if [ -n "$PACKAGE" ]; then
-      try_install "$PACKAGE"          # explicit override wins outright
-      return $?
-    fi
-    try_install "$PYPI_NAME" && return 0
-    try_install "$REPO_TARBALL" && return 0
-    return 1
+    try_install "$PACKAGE"
+    return $?
   fi
   ensure_system_python || return 1
-  python3 -m pip install --user --upgrade "${PACKAGE:-$REPO_TARBALL}" >/dev/null 2>&1
+  python3 -m pip install --user --upgrade "$PACKAGE" >/dev/null 2>&1
 }
 
 add_to_path() {

@@ -42,9 +42,9 @@ dependencies = [
 index = ["tree-sitter>=0.23", "tree-sitter-language-pack>=0.7"]
 
 [project.urls]
-Homepage = "https://github.com/contextkeel/contextkeel"
-Documentation = "https://github.com/contextkeel/contextkeel#readme"
-Issues = "https://github.com/contextkeel/contextkeel/issues"
+Homepage = "https://github.com/yasirnabil534/contextkeel"
+Documentation = "https://github.com/yasirnabil534/contextkeel#readme"
+Issues = "https://github.com/yasirnabil534/contextkeel/issues"
 
 # Both names run the same Typer app.
 [project.scripts]
