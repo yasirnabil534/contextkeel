@@ -169,3 +169,28 @@ def test_update_check_asks_github_not_pypi(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(selfupdate, "_fetch_json", fetch)
     assert selfupdate.check_for_update(tmp_path / "cache.json") == "99.0.0"
     assert asked and all("api.github.com" in u for u in asked)
+
+
+# -- the auto-installed indexer --------------------------------------------
+
+
+@posix_only
+def test_indexer_auto_install_is_pinned_and_includes_sql(tmp_path: Path, monkeypatch):
+    from contextkeel.graph.graphify_backend import GraphifyBackend
+
+    record = tmp_path / "uv-calls.txt"
+    _stub_uv(tmp_path / "stubs", record)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", f"{tmp_path / 'stubs'}:/usr/bin:/bin")
+
+    GraphifyBackend(allow_install=True).is_available()
+
+    installs = [
+        c
+        for c in record.read_text(encoding="utf-8").splitlines()
+        if c.startswith("tool install")
+    ]
+    assert len(installs) == 1, installs
+    requirement = installs[0].split()[-1]
+    assert requirement.startswith("graphifyy[sql]"), requirement
+    assert ">=" in requirement and ",<" in requirement, requirement

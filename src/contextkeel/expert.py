@@ -150,7 +150,7 @@ def _commands() -> dict[str, str]:
         "index (code-only, default)": f"{gb.CLI} . --code-only",
         "index (with an API key)": f"{gb.CLI} .",
         "index (via Claude CLI)": f"{gb.CLI} . --backend claude-cli",
-        "index (install)": f"uv tool install {gb.PACKAGE}",
+        "index (install)": f"uv tool install '{gb.PACKAGE}'",
         "index (builtin fallback)": "in-process tree-sitter parse; no subprocess",
         "self-upgrade": "uv tool install --force --python "
         f"{selfupdate.PYTHON_MIN} {selfupdate.tarball_for('<latest vX.Y.Z tag>')}",
@@ -167,7 +167,7 @@ def passthrough(root: Path, args: list[str]) -> int:
     if not cli:
         print(
             f"The preferred indexer ({gb.CLI}) is not installed. "
-            f"Install it with: uv tool install {gb.PACKAGE}",
+            f"Install it with: uv tool install '{gb.PACKAGE}'",
             file=sys.stderr,
         )
         return 1

@@ -33,7 +33,10 @@ from contextkeel.graph.base import (
 log = logging.getLogger("contextkeel")
 
 CLI = "graphify"
-PACKAGE = "graphifyy"
+#: Pinned to the minor series this adapter's parsing was verified against, so
+#: an upstream release cannot change what gets installed under the user. The
+#: sql extra adds the tree-sitter grammar that indexes .sql files.
+PACKAGE = "graphifyy[sql]>=0.9.43,<0.10"
 BUILD_TIMEOUT = 900
 PROBE_TIMEOUT = 30
 
