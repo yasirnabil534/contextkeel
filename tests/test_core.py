@@ -187,11 +187,33 @@ def test_hook_reads_both_payload_shapes():
     assert runner._file_path_from(flat) == Path("/x/a.md")
 
 
-def test_tidy_normalises_markdown(tmp_path: Path):
-    path = tmp_path / "note.md"
-    path.write_text("a   \n\n\n\nb\n\n\n", encoding="utf-8")
-    runner.tidy_markdown({"file_path": str(path)})
-    assert path.read_text(encoding="utf-8") == "a\n\nb\n"
+def _tidy(root: Path, path: Path, text: str) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    runner.tidy_markdown({"cwd": str(root), "tool_input": {"file_path": str(path)}})
+    return path.read_text(encoding="utf-8")
+
+
+def test_tidy_normalises_vault_notes(empty_repo: Path):
+    note = empty_repo / "Vault" / "note.md"
+    assert _tidy(empty_repo, note, "a \t\n\n\n\nb\n\n\n") == "a\n\nb\n"
+
+
+def test_tidy_leaves_markdown_outside_the_vault_alone(empty_repo: Path, tmp_path):
+    messy = "a   \n\n\n\nb\n\n\n"
+    assert _tidy(empty_repo, empty_repo / "README.md", messy) == messy
+    elsewhere = tmp_path / "elsewhere" / "Vault" / "note.md"
+    assert _tidy(empty_repo, elsewhere, messy) == messy
+
+
+def test_tidy_keeps_fenced_code_verbatim(empty_repo: Path):
+    text = "x\n\n```py\ndef f():  \n\n\n\n    pass\t\n```\n\n~~~\na  \n\n\n~~~\n"
+    assert _tidy(empty_repo, empty_repo / "Vault" / "code.md", text) == text
+
+
+def test_tidy_keeps_a_two_space_hard_line_break(empty_repo: Path):
+    text = "first line  \nsecond line\n"
+    assert _tidy(empty_repo, empty_repo / "Vault" / "break.md", text) == text
 
 
 def test_sync_hook_is_debounced(node_repo: Path, no_preferred_backend):

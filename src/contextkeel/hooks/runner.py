@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import threading
 from pathlib import Path
@@ -53,16 +54,69 @@ def _file_path_from(payload: dict) -> Path | None:
     return None
 
 
+def _project_root(payload: dict) -> Path:
+    """The session's repository, not wherever the edited file happens to be.
+
+    Claude Code sends ``cwd``; Cursor sends ``workspace_roots``. Hooks run
+    with the project as their working directory either way.
+    """
+    from contextkeel import paths
+
+    roots = payload.get("workspace_roots") or []
+    start = payload.get("cwd") or (roots[0] if roots else None)
+    return paths.find_repo_root(Path(str(start)) if start else None)
+
+
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def tidy_text(text: str) -> str:
+    """Trim trailing whitespace and collapse blank runs, outside code fences.
+
+    Fenced code is copied verbatim, and a trailing two-space hard line break
+    is kept, because both are meaningful markdown rather than noise.
+    """
+    out: list[str] = []
+    fence = ""
+    blank_run = 0
+    for line in text.split("\n"):
+        if fence:
+            out.append(line)
+            if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
+                fence = ""
+            continue
+        opening = _FENCE.match(line)
+        if opening:
+            fence = opening.group(1)
+            out.append(line.rstrip())
+            blank_run = 0
+            continue
+        stripped = line.rstrip()
+        if not stripped:
+            blank_run += 1
+            if blank_run > 1:
+                continue
+            out.append("")
+            continue
+        blank_run = 0
+        hard_break = line[len(stripped) :].startswith("  ")
+        out.append(stripped + ("  " if hard_break else ""))
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
 def tidy_markdown(payload: dict) -> None:
-    """Normalise whitespace in a markdown file that was just written."""
+    """Normalise a note in this repository's vault that was just written."""
+    from contextkeel.config import load as load_config
+
     path = _file_path_from(payload)
     if path is None or path.suffix.lower() != ".md" or not path.is_file():
         return
+    root = _project_root(payload)
+    vault = (root / load_config(root).context.vault).resolve()
+    if not path.resolve().is_relative_to(vault):
+        return
     original = path.read_text(encoding="utf-8", errors="replace")
-    tidied = "\n".join(line.rstrip() for line in original.split("\n"))
-    while "\n\n\n" in tidied:
-        tidied = tidied.replace("\n\n\n", "\n\n")
-    tidied = tidied.rstrip("\n") + "\n"
+    tidied = tidy_text(original)
     if tidied != original:
         path.write_text(tidied, encoding="utf-8")
 
