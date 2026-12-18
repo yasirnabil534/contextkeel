@@ -56,6 +56,7 @@ def _run(root: Path | None, *, check: bool, full: bool, backend: str) -> int:
             pinned=workspace.config.context.backend,
             refresh=bool(backend),
             use_claude_cli=workspace.config.context.use_claude_cli,
+            index_docs_with_llm=workspace.config.context.index_docs_with_llm,
         )
         if check:
             existing = report.read(workspace.layout.index)

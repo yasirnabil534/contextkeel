@@ -144,6 +144,7 @@ def _build_index(workspace: Workspace, backend: str) -> bool:
             pinned=workspace.config.context.backend,
             refresh=bool(backend),
             use_claude_cli=workspace.config.context.use_claude_cli,
+            index_docs_with_llm=workspace.config.context.index_docs_with_llm,
         )
         result = registry.build_index(selection, workspace.root, incremental=False)
         report.write(result, workspace.layout.index)

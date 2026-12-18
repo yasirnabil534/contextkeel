@@ -114,13 +114,47 @@ def test_no_api_key_selects_code_only_rather_than_giving_up(monkeypatch):
     assert gb.GraphifyBackend().mode is gb.IndexMode.CODE_ONLY
 
 
-def test_api_key_selects_full_extraction(monkeypatch):
+def test_an_api_key_alone_never_sends_docs_to_an_llm(monkeypatch):
+    """A key in the environment is not consent to upload the repo's docs."""
     from contextkeel.graph import graphify_backend as gb
 
     for var in gb.API_KEY_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    assert gb.resolve_mode() is gb.IndexMode.FULL
+    assert gb.resolve_mode() is gb.IndexMode.CODE_ONLY
+    assert gb.GraphifyBackend().mode is gb.IndexMode.CODE_ONLY
+
+
+def test_full_extraction_needs_the_opt_in_and_a_key(monkeypatch):
+    from contextkeel.graph import graphify_backend as gb
+
+    for var in gb.API_KEY_VARS:
+        monkeypatch.delenv(var, raising=False)
+    assert gb.resolve_mode(index_docs_with_llm=True) is gb.IndexMode.CODE_ONLY
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert gb.resolve_mode(index_docs_with_llm=True) is gb.IndexMode.FULL
+    backend = gb.GraphifyBackend(index_docs_with_llm=True)
+    assert backend.mode is gb.IndexMode.FULL
+
+
+def test_internals_says_why_docs_are_not_sent_to_an_llm(
+    node_repo: Path, no_preferred_backend, monkeypatch, capsys
+):
+    from contextkeel.cli import internals as internals_cmd
+    from contextkeel.graph import graphify_backend as gb
+
+    init_cmd.run(node_repo, auto=True, no_viewer=True)
+    for var in gb.API_KEY_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    capsys.readouterr()
+
+    internals_cmd.run(node_repo)
+    out = capsys.readouterr().out
+    assert "code-only" in out
+    assert "OPENAI_API_KEY" in out
+    assert "context.index_docs_with_llm" in out
+    assert "sk-test" not in out
 
 
 def test_claude_cli_is_opt_in_only(monkeypatch):

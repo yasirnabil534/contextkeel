@@ -69,7 +69,10 @@ def collect(root: Path, cfg, state) -> dict:
 
     from contextkeel.graph import graphify_backend as gb
 
-    mode = gb.resolve_mode(use_claude_cli=cfg.context.use_claude_cli)
+    mode, why = gb.explain_mode(
+        use_claude_cli=cfg.context.use_claude_cli,
+        index_docs_with_llm=cfg.context.index_docs_with_llm,
+    )
     pinned = cfg.context.backend
     return {
         "contextkeel": {
@@ -87,16 +90,8 @@ def collect(root: Path, cfg, state) -> dict:
         },
         "index_backend": {
             "mode": str(mode),
-            "why_this_mode": {
-                gb.IndexMode.FULL: "an LLM API key is set, so documentation is summarised too",
-                gb.IndexMode.CLAUDE_CLI: "opted in and the claude CLI is installed; uses your subscription quota",
-                gb.IndexMode.CODE_ONLY: (
-                    "no API key, so code is parsed locally and documentation is "
-                    "skipped. No key, no network, no quota -- and this tool only "
-                    "needs the code map anyway."
-                ),
-            }[mode],
-            "api_key_set": gb.has_api_key(),
+            "why_this_mode": why,
+            "api_key_set": gb.api_key_var() or False,
             "claude_cli_installed": gb.claude_cli_available(),
             "selected": state.selected_backend or "(not yet selected)",
             "degraded": state.backend_degraded,
@@ -121,6 +116,10 @@ def collect(root: Path, cfg, state) -> dict:
             ).__dict__,
             "--with-viewer / --no-viewer": Origin(
                 cfg.context.viewer, "project.yml"
+            ).__dict__,
+            "context.index_docs_with_llm": Origin(
+                str(cfg.context.index_docs_with_llm),
+                "project.yml" if cfg.context.index_docs_with_llm else "default",
             ).__dict__,
             "context.use_claude_cli": Origin(
                 str(cfg.context.use_claude_cli),
@@ -148,7 +147,7 @@ def _commands() -> dict[str, str]:
 
     return {
         "index (code-only, default)": f"{gb.CLI} . --code-only",
-        "index (with an API key)": f"{gb.CLI} .",
+        "index (docs via LLM, opt-in)": f"{gb.CLI} .",
         "index (via Claude CLI)": f"{gb.CLI} . --backend claude-cli",
         "index (install)": f"uv tool install '{gb.PACKAGE}'",
         "index (builtin fallback)": "in-process tree-sitter parse; no subprocess",

@@ -24,11 +24,18 @@ log = logging.getLogger("contextkeel")
 
 
 def all_backends(
-    *, allow_install: bool = True, use_claude_cli: bool = False
+    *,
+    allow_install: bool = True,
+    use_claude_cli: bool = False,
+    index_docs_with_llm: bool = False,
 ) -> list[GraphBackend]:
     """Highest priority first."""
     backends: list[GraphBackend] = [
-        GraphifyBackend(allow_install=allow_install, use_claude_cli=use_claude_cli),
+        GraphifyBackend(
+            allow_install=allow_install,
+            use_claude_cli=use_claude_cli,
+            index_docs_with_llm=index_docs_with_llm,
+        ),
         FallbackBackend(),
     ]
     return sorted(backends, key=lambda b: b.priority, reverse=True)
@@ -64,13 +71,18 @@ def select(
     allow_install: bool = True,
     refresh: bool = False,
     use_claude_cli: bool = False,
+    index_docs_with_llm: bool = False,
 ) -> Selection:
     """Choose a backend.
 
     Precedence: explicit ``--backend`` flag, then ``context.backend`` pinned in
     project.yml, then the cached choice, then a fresh probe by priority.
     """
-    backends = all_backends(allow_install=allow_install, use_claude_cli=use_claude_cli)
+    backends = all_backends(
+        allow_install=allow_install,
+        use_claude_cli=use_claude_cli,
+        index_docs_with_llm=index_docs_with_llm,
+    )
     by_name = {b.name: b for b in backends}
     preferred = backends[0].name
 

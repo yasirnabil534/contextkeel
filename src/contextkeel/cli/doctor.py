@@ -56,6 +56,7 @@ def run(root: Path | None = None, *, fix: bool = False, json_mode: bool = False)
         pinned=workspace.config.context.backend,
         allow_install=False,
         use_claude_cli=workspace.config.context.use_claude_cli,
+        index_docs_with_llm=workspace.config.context.index_docs_with_llm,
     )
     checks.append(
         Check(

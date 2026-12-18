@@ -168,6 +168,7 @@ def refresh_index(root: Path) -> None:
         pinned=cfg.context.backend,
         allow_install=False,
         use_claude_cli=cfg.context.use_claude_cli,
+        index_docs_with_llm=cfg.context.index_docs_with_llm,
     )
     result = registry.build_index(selection, root, incremental=True)
     report.write(result, layout.index)

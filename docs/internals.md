@@ -31,9 +31,14 @@ a cheaper mode rather than disqualifying the backend:
 
 | Mode | Selected when | Command |
 |---|---|---|
-| `full` | any key in `API_KEY_VARS` is set | `graphify .` |
+| `full` | `context.index_docs_with_llm: true` **and** a key in `API_KEY_VARS` is set | `graphify .` |
 | `claude-cli` | `context.use_claude_cli: true` **and** the `claude` binary exists | `graphify . --backend claude-cli` |
 | `code-only` | otherwise (the default) | `graphify . --code-only` |
+
+`full` sends documentation to the provider of the exported key, so it needs the
+project to opt in; a key that is merely present in the environment selects
+`code-only`. `ckeel internals` prints which mode was chosen and the settings
+and environment variable (by name, never value) that chose it.
 
 `claude-cli` drives the Claude Code binary, which authenticates by
 subscription rather than an API key. It is opt-in because every index build

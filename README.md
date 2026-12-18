@@ -128,17 +128,19 @@ picks the best available and tells you which if you ask.
 
 | Mode | When | What you get |
 |---|---|---|
-| **code-only** *(default)* | no API key set | Your code, parsed locally. No key, no network, no cost. |
-| **full** | any supported API key is set | The above, plus your docs summarised by an LLM. |
+| **code-only** *(default)* | you have not opted in | Your code, parsed locally. No key, no network, no cost. |
+| **full** | you set `context.index_docs_with_llm: true` and an API key is set | The above, plus your docs sent to that LLM provider to be summarised. |
 | **claude-cli** | you opt in, and Claude Code is installed | Same as full, billed to your Claude subscription instead of an API key. |
 
 **Most people want the default and need to do nothing.** contextkeel indexes
 code for navigation, and code needs no AI to parse. An LLM only adds summaries
 of your `.md` files — pleasant, not necessary.
 
-To get the richer mode, either export a key —
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
-`MOONSHOT_API_KEY` or `DEEPSEEK_API_KEY` — or, if you already use Claude Code,
+To get the richer mode, set `context.index_docs_with_llm: true` in
+`project.yml` and export a key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `MOONSHOT_API_KEY` or `DEEPSEEK_API_KEY`).
+A key that is merely present in your environment is never enough: your docs
+leave the machine only when the project opts in. Or, if you already use Claude Code,
 set `context.use_claude_cli: true` in `project.yml` to reuse that subscription.
 It is off by default because it spends your Claude quota on every index build,
 which is not a cost to incur without being asked.
@@ -156,6 +158,7 @@ Useful overrides, all documented in `--help`:
 | Flag | Effect |
 |---|---|
 | `--backend <name>` | Pick a specific code indexer (also pinnable via `context.backend` in `project.yml`). |
+| `context.index_docs_with_llm` | Send docs to the LLM provider of your exported API key for summaries. Off by default. |
 | `context.use_claude_cli` | Index via your Claude Code subscription instead of an API key. |
 | `--with-viewer` / `--no-viewer` | Force or skip the notes-viewer install. |
 | `--expert` | Name every underlying tool in normal output. Also `CONTEXTKEEL_EXPERT=1`. |
